@@ -1894,7 +1894,20 @@ var
   Parts: TArrayOfString;
   NewPath: string;
   i: Integer;
+  ModelsDir: string;
 begin
+  if CurUninstallStep = usPostUninstall then begin
+    if not UninstallSilent then begin
+      ModelsDir := ExpandConstant('{%USERPROFILE}\.q3ide\models');
+      if DirExists(ModelsDir) then begin
+        if MsgBox('Do you also want to delete downloaded Q3 AI models in:' + #13#10 + ModelsDir + #13#10#13#10 + 'Click Yes to free up disk space, or No to keep them for future reinstalls.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then begin
+          DelTree(ModelsDir, True, True, True);
+        end;
+      end;
+    end;
+    exit;
+  end;
+
   if not CurUninstallStep = usUninstall then begin
     exit;
   end;
