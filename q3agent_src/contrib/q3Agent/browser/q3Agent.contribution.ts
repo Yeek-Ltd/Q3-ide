@@ -5,15 +5,35 @@
 
 import * as nls from '../../../../nls.js';
 import { Registry } from '../../../../platform/registry/common/platform.js';
+import { Action2, registerAction2 } from '../../../../platform/actions/common/actions.js';
+import { IInstantiationService, ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
 import { IConfigurationRegistry, Extensions as ConfigurationExtensions, ConfigurationScope } from '../../../../platform/configuration/common/configurationRegistry.js';
 import { IWorkbenchContributionsRegistry, Extensions as WorkbenchExtensions, registerWorkbenchContribution2, WorkbenchPhase } from '../../../common/contributions.js';
 import { LifecyclePhase } from '../../../services/lifecycle/common/lifecycle.js';
 import { Q3AgentStartupContribution } from './q3AgentStartup.js';
+import { Q3SetupWizard } from './q3SetupWizard.js';
 import { Q3InlineCompletionsProvider } from './q3InlineCompletions.js';
 import { Q3ChatContribution } from './q3Chat.contribution.js';
 import './q3AgentView.js';
 import '../../../services/q3Agent/common/q3LlamaCppService.js';
 import '../../../services/q3Agent/common/q3LanguageModelProvider.js';
+
+// Register Command Palette action to open the Model & Engine Setup Wizard anytime
+registerAction2(class Q3OpenSetupWizardAction extends Action2 {
+	constructor() {
+		super({
+			id: 'q3.agent.openSetupWizard',
+			title: nls.localize2('q3.agent.openSetupWizard', 'Open Model & Engine Setup Wizard'),
+			category: nls.localize2('q3.agent.category', 'Q3 Agent'),
+			f1: true,
+		});
+	}
+	override async run(accessor: ServicesAccessor): Promise<void> {
+		const instantiationService = accessor.get(IInstantiationService);
+		const wizard = instantiationService.createInstance(Q3SetupWizard);
+		await wizard.open();
+	}
+});
 
 // Register Q3 chat integration (agent + language model provider) early so the
 // default agent is available before any restored chat panel session activates it.

@@ -15,6 +15,7 @@ import { ChatToolInvocation } from '../../chat/common/model/chatProgressTypes/ch
 import { ToolDataSource, IToolData } from '../../chat/common/tools/languageModelToolsService.js';
 import { IEditorService } from '../../../services/editor/common/editorService.js';
 import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
+import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { IQ3AgentService, IQ3AgentRequest, IQ3AgentResponseChunk } from '../../../services/q3Agent/common/q3Agent.js';
 import { Q3InlineDiffController } from './q3InlineDiffController.js';
 import './media/q3Agent.css';
@@ -100,6 +101,7 @@ export class Q3ChatAgent extends Disposable implements IChatAgentImplementation 
 		@IQ3AgentService private readonly _agentService: IQ3AgentService,
 		@IEditorService private readonly _editorService: IEditorService,
 		@IWorkspaceContextService private readonly _workspaceService: IWorkspaceContextService,
+		@IConfigurationService private readonly _configService: IConfigurationService,
 	) {
 		super();
 		this._inlineDiffController = this._register(new Q3InlineDiffController());
@@ -111,6 +113,15 @@ export class Q3ChatAgent extends Disposable implements IChatAgentImplementation 
 		history: IChatAgentHistoryEntry[],
 		token: CancellationToken
 	): Promise<IChatAgentResult> {
+		if (!this._configService.getValue<string>('q3.agent.llamacpp.modelPath')) {
+			const md = new MarkdownString(
+				'No local AI model is configured yet. [Open Model & Engine Setup Wizard](command:q3.agent.openSetupWizard) to download a free coding model or locate an existing `.gguf` file.'
+			);
+			md.isTrusted = true;
+			progress([{ kind: 'markdownContent', content: md } as IChatMarkdownContent]);
+			return {};
+		}
+
 		if (history.length === 0) {
 			this._agentService.clearHistory();
 		}

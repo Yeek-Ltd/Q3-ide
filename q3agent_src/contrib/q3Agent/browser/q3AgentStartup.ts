@@ -12,6 +12,9 @@ import { IQ3LlamaCppService } from '../../../services/q3Agent/common/q3Agent.js'
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { IRequestService } from '../../../../platform/request/common/request.js';
+import { IFileService } from '../../../../platform/files/common/files.js';
+import { ICommandService } from '../../../../platform/commands/common/commands.js';
+import { URI } from '../../../../base/common/uri.js';
 import { CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { streamToBuffer } from '../../../../base/common/buffer.js';
 
@@ -23,6 +26,8 @@ export class Q3AgentStartupContribution extends Disposable implements IWorkbench
 		@ILogService private readonly _logService: ILogService,
 		@IConfigurationService private readonly _configService: IConfigurationService,
 		@IRequestService private readonly _requestService: IRequestService,
+		@IFileService private readonly _fileService: IFileService,
+		@ICommandService private readonly _commandService: ICommandService,
 	) {
 		super();
 
@@ -38,10 +43,18 @@ export class Q3AgentStartupContribution extends Disposable implements IWorkbench
 
 	private async _startLlamaCpp(): Promise<void> {
 		const modelPath = this._configService.getValue<string>('q3.agent.llamacpp.modelPath');
-		if (!modelPath) {
-			this._notificationService.info(
-				nls.localize('q3agent.llamacppNoModel', 'No llama.cpp model configured. Go to Settings > Q3 Agent to set a model path.')
-			);
+		let modelExists = false;
+		if (modelPath) {
+			try {
+				modelExists = await this._fileService.exists(URI.file(modelPath));
+			} catch {
+				modelExists = false;
+			}
+		}
+
+		if (!modelPath || !modelExists) {
+			this._logService.info('[q3agent] Model path missing or not found on disk — opening Setup Wizard.');
+			void this._commandService.executeCommand('q3.agent.openSetupWizard');
 			return;
 		}
 
