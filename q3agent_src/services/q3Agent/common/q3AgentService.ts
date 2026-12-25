@@ -133,7 +133,7 @@ const TOOLS: IQ3ToolDefinition[] = [
 		type: 'function',
 		function: {
 			name: 'run_command',
-			description: 'Run a shell command in the integrated terminal and return a status. The user will see the output in the terminal.',
+			description: 'Run a shell command in the integrated terminal and return its output and exit code. On Windows (PowerShell 5.1), use `;` instead of `&&` to chain commands.',
 			parameters: {
 				type: 'object',
 				properties: {
@@ -1217,17 +1217,67 @@ export class Q3AgentService extends Disposable implements IQ3AgentService {
 		});
 	}
 
+	private _normalizePowerShellCommand(command: string): string {
+		// Replace unquoted `&&` with `; ` so bash-style chained commands work in PowerShell 5.1
+		let result = '';
+		let inSingle = false;
+		let inDouble = false;
+		for (let i = 0; i < command.length; i++) {
+			const ch = command[i];
+			if (ch === "'" && !inDouble) {
+				inSingle = !inSingle;
+				result += ch;
+			} else if (ch === '"' && !inSingle && command[i - 1] !== '`') {
+				inDouble = !inDouble;
+				result += ch;
+			} else if (!inSingle && !inDouble && ch === '&' && command[i + 1] === '&') {
+				result += ';';
+				i++;
+			} else {
+				result += ch;
+			}
+		}
+		return result;
+	}
+
+	private _encodePsCommand(script: string): string {
+		let binary = '';
+		for (let i = 0; i < script.length; i++) {
+			const code = script.charCodeAt(i);
+			binary += String.fromCharCode(code & 0xff, (code >> 8) & 0xff);
+		}
+		return btoa(binary);
+	}
+
 	private async toolRunCommand(command: string): Promise<string> {
 		try {
 			// Capture the real exit code via a sentinel and exit the wrapper shell with 0
 			// so VS Code does not pop up "The terminal process terminated with exit code: 1" notifications.
+			// On Windows, execute via Invoke-Expression inside try/catch using -EncodedCommand so even
+			// PowerShell parse/syntax errors never exit non-zero or trigger VS Code error toasts.
 			const executable = isWindows ? 'powershell.exe' : '/bin/sh';
-			const wrappedCmd = isWindows
-				? `& { ${command} }; $q3ec = if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { $LASTEXITCODE } elseif (-not $?) { 1 } else { 0 }; Write-Output "__Q3_EXIT__:$q3ec"; exit 0`
-				: `${command}; printf '\\n__Q3_EXIT__:%d\\n' $?; exit 0`;
-			const args = isWindows
-				? ['-NoProfile', '-NonInteractive', '-Command', wrappedCmd]
-				: ['-c', wrappedCmd];
+			let args: string[];
+			if (isWindows) {
+				const normalized = this._normalizePowerShellCommand(command);
+				const escapedCmd = normalized.replace(/'/g, "''");
+				const psScript = [
+					`$q3ec = 0`,
+					`try {`,
+					`  $global:LASTEXITCODE = 0`,
+					`  Invoke-Expression '${escapedCmd}'`,
+					`  if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { $q3ec = $LASTEXITCODE } elseif (-not $?) { $q3ec = 1 }`,
+					`} catch {`,
+					`  Write-Output $_.Exception.Message`,
+					`  $q3ec = 1`,
+					`}`,
+					`Write-Output "__Q3_EXIT__:$q3ec"`,
+					`exit 0`,
+				].join('\n');
+				args = ['-NoProfile', '-NonInteractive', '-EncodedCommand', this._encodePsCommand(psScript)];
+			} else {
+				const wrappedCmd = `${command}; printf '\\n__Q3_EXIT__:%d\\n' $?; exit 0`;
+				args = ['-c', wrappedCmd];
+			}
 			const res = await this._runProcessInTerminal('Q3 Agent', executable, args, 60000);
 			if (res.launchError) {
 				return `Error launching command: ${res.launchError}`;
