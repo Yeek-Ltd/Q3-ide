@@ -167,9 +167,11 @@ export class Q3ChatAgent extends Disposable implements IChatAgentImplementation 
 			const flushText = () => {
 				const delta = accumulatedText.substring(lastFlushedLen);
 				if (delta) {
+					const md = new MarkdownString(this._linkifyWorkspacePaths(delta));
+					md.isTrusted = { enabledCommands: ['revealFileInOS'] };
 					progress([{
 						kind: 'markdownContent',
-						content: new MarkdownString(delta),
+						content: md,
 					} as IChatMarkdownContent]);
 					lastFlushedLen = accumulatedText.length;
 				}
@@ -184,7 +186,7 @@ export class Q3ChatAgent extends Disposable implements IChatAgentImplementation 
 							this._finishActivityInvocation(activityState);
 							// Smoothly stream prose replies in small chunks (leaves file_diff cards untouched)
 							if (chunk.content.length > 40) {
-								const text = chunk.content;
+								const text = this._linkifyWorkspacePaths(chunk.content);
 								let offset = 0;
 								// Keep total animation snappy (~1.5-2.5s max even for long overviews)
 								const chunkSize = Math.max(12, Math.ceil(text.length / 110));
@@ -197,9 +199,24 @@ export class Q3ChatAgent extends Disposable implements IChatAgentImplementation 
 											end = nextSpace + 1;
 										}
 									}
+									// Never split inside a markdown link `[...](...)`
+									const sliceSoFar = text.slice(offset, end);
+									const lastOpenBracket = sliceSoFar.lastIndexOf('[');
+									if (lastOpenBracket !== -1) {
+										const afterBracket = sliceSoFar.slice(lastOpenBracket);
+										if (!/\]\([^)]*\)/.test(afterBracket)) {
+											const absBracket = offset + lastOpenBracket;
+											const closeParen = text.indexOf(')', absBracket);
+											if (closeParen !== -1 && closeParen - absBracket < 400) {
+												end = closeParen + 1;
+											}
+										}
+									}
+									const md = new MarkdownString(text.slice(offset, end));
+									md.isTrusted = { enabledCommands: ['revealFileInOS'] };
 									progress([{
 										kind: 'markdownContent',
-										content: new MarkdownString(text.slice(offset, end)),
+										content: md,
 									} as IChatMarkdownContent]);
 									offset = end;
 									if (offset < text.length) {
@@ -372,6 +389,43 @@ export class Q3ChatAgent extends Disposable implements IChatAgentImplementation 
 			return URI.joinPath(workspace.folders[0].uri, filePath);
 		}
 		return URI.file(filePath);
+	}
+
+	/**
+	 * Turns workspace file paths in chat prose (outside fenced code blocks) into clickable links:
+	 * - Executables / binaries (.exe, .bat, .cmd, .msi, .dll) reveal in File Explorer
+	 * - Source / text files open directly in the Q3 code editor
+	 */
+	private _linkifyWorkspacePaths(text: string): string {
+		const binaryExtRe = /\.(exe|bat|cmd|msi|dll|appimage|dmg)$/i;
+		const knownExt = '(?:exe|bat|cmd|msi|dll|ts|tsx|js|jsx|mjs|cjs|cpp|cc|cxx|hpp|hh|h|c|py|rs|go|java|cs|json|md|yaml|yml|toml|xml|html|css|scss|sh|ps1|cmake|txt|gguf)';
+		const toLink = (rawPath: string, withBackticks: boolean): string => {
+			const clean = rawPath.trim();
+			const uri = this._resolveWorkspaceUri(clean);
+			const label = withBackticks ? `\`${clean}\`` : `\`${clean}\``;
+			if (binaryExtRe.test(clean)) {
+				const args = encodeURIComponent(JSON.stringify(uri));
+				return `[${label}](command:revealFileInOS?${args} "Reveal in File Explorer")`;
+			}
+			return `[${label}](${uri.toString()} "Open in editor")`;
+		};
+
+		// Leave fenced ``` code blocks 100% untouched
+		const segments = text.split(/(```[\s\S]*?```)/g);
+		const backtickPathRe = new RegExp(`(?<!\\[)\`((?:[a-zA-Z]:[\\\\/])?[\\w.\\-\\\\/]+\\.${knownExt})\`(?!\\])`, 'gi');
+		const barePathRe = new RegExp(`(?<![\\w\\/\`(\\[\\\\])((?:[a-zA-Z]:[\\\\/])?(?:[\\w.\\-]+[\\\\/])+[\\w.\\-]+\\.${knownExt})(?![\\w\\/\`)\\]])`, 'gi');
+
+		return segments.map((seg, i) => {
+			if (i % 2 === 1) { return seg; } // inside fenced code block
+			// Preserve existing markdown links `[...](...)`
+			const linkParts = seg.split(/(\[[^\]]+\]\([^)]+\))/g);
+			return linkParts.map((part, j) => {
+				if (j % 2 === 1) { return part; }
+				let out = part.replace(backtickPathRe, (_m, p1: string) => toLink(p1, true));
+				out = out.replace(barePathRe, (_m, p1: string) => toLink(p1, false));
+				return out;
+			}).join('');
+		}).join('');
 	}
 
 	private _processChunk(
