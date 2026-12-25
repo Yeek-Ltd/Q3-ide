@@ -1088,6 +1088,12 @@
  * (Scoped strictly to prose; leaves .interactive-result-code-block & <pre> untouched)
  * ============================================================================ */
 
+/* Hide unused VS Code Accounts icon in the bottom-left activity bar (Q3 IDE is local-first) */
+.monaco-workbench .part.activitybar .global-activity .action-item:has(.codicon-accounts-view-bar-icon),
+.monaco-workbench .part.activitybar .global-activity .action-item:has(.codicon-account) {
+	display: none !important;
+}
+
 /* Red Stop / Cancel button on the bottom-right of the chat input toolbar */
 .interactive-session .chat-input-toolbars > .chat-execute-toolbar .monaco-action-bar .action-item:not(.disabled) > .action-label.codicon-stop-circle {
 	box-sizing: border-box;
