@@ -8,32 +8,37 @@ A standalone, heavily modified VS Code fork with a deeply integrated offline AI 
 
 ## Features
 
-- **Offline AI Agent** — Chat, code completion, refactoring, and multi-step agentic workflows powered by Qwen 3 Coder running locally
+- **Offline AI Agent** — Chat, code completion, refactoring, and multi-step agentic workflows powered by Qwen Coder running locally
+- **First-Run Model & Engine Setup Wizard** — Auto-detects GPU VRAM, system RAM, free disk space, existing `.gguf` models, and `llama-swap` / `llama-server` binaries; offers 4 free ungated Hugging Face coding model presets (4.4 GB – 33.5 GB) with resumable downloads or custom folder/file selection (`Ctrl+Shift+P` → `Q3 Agent: Open Model & Engine Setup Wizard`)
 - **Inline Completions** — Ghost text suggestions using fill-in-the-middle (FIM) prompts
-- **Inline Diff Editor** — Agent-proposed edits show as green/red diff decorations directly in the editor with per-file approve/deny buttons
-- **Agentic Tools** — `read_file`, `list_dir`, `grep_search`, `apply_edit`, `batch_edit`, `write_file`, `run_command`, `git_status`, `git_commit`, `read_diagnostics` — with auto-approve for read-only operations
-- **Batch Edits** — Apply multiple edits to a single file in one tool call, reducing LLM round-trips
-- **Privacy First** — Zero network calls for AI inference. Your code never leaves your machine
-- **Based on VS Code** — Full compatibility with VS Code extensions via Open VSX registry
+- **Inline Diff Editor & Chat Diff Cards** — Agent edits render as bordered diff cards in chat with `+N -M` counts and clickable file links, plus green/red inline highlights in the code editor
+- **Agentic Tools & Interactive Approvals** — `read_file`, `list_dir`, `grep_search`, `apply_edit`, `batch_edit`, `write_file`, `run_command`, `git_status`, `git_commit`, `read_diagnostics` — with automatic read-only mode for analysis/review questions and interactive confirmation prompts for file edits and commands
+- **KV-Cache Optimized Multi-Step Editing** — Immutable tool-result history and chunked hysteresis trimming keep `llama-server`'s KV cache warm across multi-file edits
+- **Privacy First** — Zero cloud dependencies for AI inference. Your code never leaves your machine
+- **Based on VS Code** — Built-in Open VSX extension gallery with 1-click installs
 
 ## Architecture
 
 ```
-Q3 IDE (Electron) → llama-swap (:8080, TTL 300s) → ik_llama.cpp llama-server (dynamic port)
+Q3 IDE (Electron) → llama-swap (127.0.0.1:8080, TTL 300s) → ik_llama.cpp llama-server (dynamic port)
 ```
 
-- **llama-swap** — Reverse proxy with on-demand model swapping and TTL auto-unload
-- **ik_llama.cpp** — llama.cpp fork with fused MoE ops, better CPU+GPU hybrid performance, FlashMLA, speculative decoding
-- **Model** — Qwen3-30B-A3B-Instruct-2507-UD-Q4_K_XL.gguf (Unsloth Dynamic GGUF)
+- **llama-swap** — Local reverse proxy with on-demand model swapping and TTL auto-unload
+- **ik_llama.cpp** — `llama.cpp` fork with fused MoE ops, partial GPU/CPU hybrid offload (`--n-cpu-moe`), and Flash Attention
+- **Recommended Models (Free, No Hugging Face Login Required)**:
+  - **Max Quality (24 GB+ VRAM / 64 GB+ RAM)**: `Qwen3-Coder-30B-A3B-Instruct-UD-Q8_K_XL.gguf` (33.5 GB)
+  - **Balanced (12 GB+ VRAM / 32 GB RAM)**: `Qwen3-Coder-30B-A3B-Instruct-UD-Q4_K_XL.gguf` (16.5 GB)
+  - **Mid-Range (8–10 GB VRAM / 16 GB RAM)**: `qwen2.5-coder-14b-instruct-q4_k_m.gguf` (8.4 GB)
+  - **Lightweight (< 8 GB VRAM / CPU)**: `qwen2.5-coder-7b-instruct-q4_k_m.gguf` (4.4 GB)
 
-### Optimized inference flags
+### Optimized inference flags (12 GB VRAM example)
 
-```
+```bash
 llama-server.exe \
-  --model Qwen3-30B-A3B-Instruct-2507-UD-Q4_K_XL.gguf \
+  --model Qwen3-Coder-30B-A3B-Instruct-UD-Q4_K_XL.gguf \
   --ctx-size 16384 \
   --n-gpu-layers 99 \
-  -ot ".ffn_.*_exps.=CPU" \
+  --n-cpu-moe 26 \
   -ctk q8_0 -ctv q8_0 \
   --flash-attn on \
   --jinja \
@@ -84,62 +89,64 @@ npx gulp compile
 ./scripts/code.sh
 ```
 
-On first run, Q3 IDE will auto-configure `llama-swap` and attempt to load the configured GGUF model (default: `qwen3-coder:30b`). Place your model at `~/.q3ide/models/` or set `q3.agent.llamacpp.modelPath` in settings.
+On first run, if no model is configured yet, Q3 IDE automatically opens the **Model & Engine Setup Wizard** to detect your hardware, check free disk space, locate existing `.gguf` models, or download a recommended model directly from Hugging Face (with resume support). You can also reopen it anytime via `Ctrl+Shift+P` → `Q3 Agent: Open Model & Engine Setup Wizard`.
 
 
 ### Download Pre-built
 
-Download the latest release from [GitHub Releases](https://github.com/Yeek-Ltd/Q3-ide/releases).
+Download the latest 64-bit Windows installer (`Q3IDESetup.exe`) from [GitHub Releases](https://github.com/Yeek-Ltd/Q3-ide/releases).
 
-### Build Windows Installer
+### Build Windows Installer (64-bit)
 
-```bash
-# Prerequisites: Node.js, Python, Git, Inno Setup 6, ImageMagick
+```powershell
+# Prerequisites: Node.js, Python, Git, Inno Setup 6
 # After cloning and running dev/apply_q3agent.sh (see above)
 
 cd vscode
+$env:NODE_OPTIONS="--max-old-space-size=8192"
 
-# Compile the workbench
-npx gulp compile
-
-# Package the app for win32-x64
-npx gulp vscode-win32-x64
+# Compile, minify, and package the app for win32-x64
+npx gulp vscode-win32-x64-min
 
 # Copy inno_updater tools and set icon
 npx gulp vscode-win32-x64-inno-updater
 
 # Build the system installer (Q3IDESetup.exe)
-# The build automatically reads the current git commit SHA
+# Automatically embeds the current git commit SHA for auto-updates
 npx gulp vscode-win32-x64-system-setup
 
-# Output: .build/win32-x64/system-setup/Q3IDESetup.exe
+# Output: .build\win32-x64\system-setup\Q3IDESetup.exe
 
 # For user installer (no admin required):
 npx gulp vscode-win32-x64-user-setup
 ```
 
 The installer includes:
-- Q3 IDE branding (logo, wizard images, icon)
-- Auto-update support via GitHub releases (checks `yeek-ltd.github.io/Q3-ide` for updates)
-- PATH registration, file associations, context menu integration
+- Q3 IDE branding (titlebar logo, wizard images, application icon)
+- Auto-update support via GitHub Releases (`Help → Check for Updates` queries `yeek-ltd.github.io/Q3-ide`)
+- PATH registration, file associations, and context menu integration
+- Optional prompt on manual uninstall to delete downloaded `.q3ide\models` (auto-updates never touch models)
 
 ## Configuration
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `q3.agent.model` | `qwen3-coder:30b` | Model name for llama-swap |
-| `q3.agent.temperature` | `0.7` | LLM temperature |
-| `q3.agent.maxTokens` | `4096` | Max tokens per response |
-| `q3.agent.maxSteps` | `30` | Max agentic loop iterations |
+| `q3.agent.model` | `qwen3-coder:30b` | Model alias for llama-swap |
+| `q3.agent.temperature` | `0.1` | LLM temperature (low values improve tool-calling reliability) |
+| `q3.agent.maxTokens` | `16384` | Max tokens per response |
+| `q3.agent.maxLoopSteps` | `30` | Max agentic loop iterations |
+| `q3.agent.autoApproveTools` | `false` | Auto-approve destructive tools without confirmation |
 | `q3.agent.warmUpModel` | `true` | Pre-load model into GPU on startup |
 | `q3.agent.llamacpp.modelPath` | — | Path to GGUF model file |
-| `q3.agent.llamacpp.ctxSize` | `16384` | Context window size |
-| `q3.agent.llamacpp.kvCacheType` | `q8_0` | KV cache quantization (f16/q8_0/q4_0) |
-| `q3.agent.llamacpp.moeOffload` | `true` | Offload MoE expert layers to CPU |
-| `q3.agent.llamacpp.gpuLayers` | `99` | GPU layer count (99 = all non-MoE) |
+| `q3.agent.llamacpp.port` | `8080` | Localhost port for llama-swap / llama-server |
+| `q3.agent.llamacpp.ctxSize` | `32768` | Context window size (`16384` recommended on 12 GB VRAM) |
+| `q3.agent.llamacpp.kvCacheType` | `q8_0` | KV cache quantization (`f16` / `q8_0` / `q4_0`) |
+| `q3.agent.llamacpp.nCpuMoe` | `26` | MoE expert layers kept on CPU (`--n-cpu-moe`; remaining stay on GPU) |
+| `q3.agent.llamacpp.moeOffload` | `true` | Fallback full-CPU MoE offload when `nCpuMoe` is `0` |
+| `q3.agent.llamacpp.gpuLayers` | `99` | GPU layer count (`99` = all non-MoE layers) |
 | `q3.agent.llamacpp.ttl` | `300` | Auto-unload idle model after N seconds |
-| `q3.agent.llamacpp.llamaSwapPath` | — | Path to llama-swap binary |
-| `q3.agent.llamacpp.serverBinaryPath` | — | Path to llama-server.exe |
+| `q3.agent.llamacpp.llamaSwapPath` | — | Path to `llama-swap.exe` |
+| `q3.agent.llamacpp.serverBinaryPath` | — | Path to `llama-server.exe` |
 | `q3.inlineCompletion.enabled` | `true` | Enable inline ghost text |
 | `q3.inlineCompletion.maxTokens` | `128` | Max tokens per inline completion |
 
