@@ -1089,8 +1089,8 @@
  * ============================================================================ */
 
 /* Hide unused VS Code Accounts icon in the bottom-left activity bar (Q3 IDE is local-first) */
-.monaco-workbench .part.activitybar .global-activity .action-item:has(.codicon-accounts-view-bar-icon),
-.monaco-workbench .part.activitybar .global-activity .action-item:has(.codicon-account) {
+.monaco-workbench .part.activitybar .action-item:has(.codicon-accounts-view-bar-icon),
+.monaco-workbench .part.activitybar .action-item:has(.codicon-account) {
 	display: none !important;
 }
 
