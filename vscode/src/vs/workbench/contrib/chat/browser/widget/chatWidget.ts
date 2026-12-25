@@ -1189,13 +1189,9 @@ export class ChatWidget extends Disposable implements IChatWidget {
 	 * @returns true if instruction files exist OR if instruction features are disabled (to hide the hint)
 	 */
 	private async _checkForAgentInstructionFiles(): Promise<boolean> {
-		try {
-			return (await this.promptsService.listAgentInstructions(CancellationToken.None)).length > 0;
-		} catch (error) {
-			// On error, assume no instruction files exist to be safe
-			this.logService.warn('[ChatWidget] Error checking for instruction files:', error);
-			return false;
-		}
+		// Q3 IDE: hide upstream "Generate Agent Instructions" (/init) welcome hint
+		void this.promptsService;
+		return true;
 	}
 
 	private getWelcomeViewContent(additionalMessage: string | IMarkdownString | undefined): IChatViewWelcomeContent {

@@ -182,8 +182,34 @@ export class Q3ChatAgent extends Disposable implements IChatAgentImplementation 
 					if (chunk.type === 'token') {
 						if (chunk.content) {
 							this._finishActivityInvocation(activityState);
-							accumulatedText += chunk.content;
-							flushText();
+							// Smoothly stream prose replies in small chunks (leaves file_diff cards untouched)
+							if (chunk.content.length > 40) {
+								const text = chunk.content;
+								let offset = 0;
+								// Keep total animation snappy (~1.5-2.5s max even for long overviews)
+								const chunkSize = Math.max(12, Math.ceil(text.length / 110));
+								while (offset < text.length && !token.isCancellationRequested) {
+									// Snap to next whitespace boundary so words don't split mid-word
+									let end = Math.min(text.length, offset + chunkSize);
+									if (end < text.length) {
+										const nextSpace = text.indexOf(' ', end);
+										if (nextSpace !== -1 && nextSpace - end <= 12) {
+											end = nextSpace + 1;
+										}
+									}
+									progress([{
+										kind: 'markdownContent',
+										content: new MarkdownString(text.slice(offset, end)),
+									} as IChatMarkdownContent]);
+									offset = end;
+									if (offset < text.length) {
+										await new Promise<void>(r => setTimeout(r, 16));
+									}
+								}
+							} else {
+								accumulatedText += chunk.content;
+								flushText();
+							}
 						}
 					} else {
 						flushText();
