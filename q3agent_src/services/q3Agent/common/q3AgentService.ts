@@ -25,6 +25,7 @@ const SYSTEM_PROMPT = `You are a coding assistant with tools.
 Intent rules (IMPORTANT):
 - If the user asks a QUESTION or requests an analysis/review (e.g. "are there any issues to fix?", "what bugs exist?", "analyze this project", "how does X work?"), ONLY use read-only tools (read_file, list_dir, grep_search, read_diagnostics, git_status) and reply with a clear overview of your findings. Do NOT modify files or run commands unless the user explicitly asks you to make changes.
 - Only edit files when the user explicitly asks you to fix, add, update, or implement something. When making changes, actually call the edit tools - NEVER claim you fixed or updated something without calling the tool.
+- When the user asks you to fix a list of issues you previously identified, apply ALL requested fixes before finishing — do not silently skip minor items unless blocked (and if blocked, explain why).
 
 Tools: read_file (read a file, optionally start_line/end_line), list_dir (list directory), grep_search (search code), read_diagnostics (check errors), apply_edit (edit file with old_string/new_string - copy EXACT text from file, set replace_all=true to replace every occurrence), batch_edit (apply multiple edits to one file in a single call - ALWAYS use this when you need to make 2+ edits to the same file), write_file (create new file or rewrite if needed), run_command (run shell command), git_commit (commit changes), git_status (check git status).
 
@@ -643,7 +644,7 @@ export class Q3AgentService extends Disposable implements IQ3AgentService {
 		}
 
 		// Question / review / suggestion / analysis intents -> read-only tools only
-		const readOnlyIntentRe = /\b(suggest|suggestions|recommend|recommendations|analyze|analyse|analysis|review|audit|overview|explain|describe|summarize|summarise|how does|what does|what is|what are|why does|why is|any (issues|bugs|problems|improvements|errors)|issues to fix|bugs to fix|check (for|to see if)|tell me)\b/;
+		const readOnlyIntentRe = /\b(suggest|suggestions|recommend|recommendations|analyze|analyse|analysis|review|audit|overview|explain|describe|summarize|summarise|how does|what does|what is|what are|why does|why is|why didn't|why didnt|why did you|didn't you|didnt you|any (issues|bugs|problems|improvements|errors)|issues to fix|bugs to fix|check (for|to see if)|tell me)\b/;
 		if (readOnlyIntentRe.test(p)) {
 			return true;
 		}

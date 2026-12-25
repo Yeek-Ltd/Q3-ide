@@ -475,7 +475,7 @@ export class Q3ChatAgent extends Disposable implements IChatAgentImplementation 
 					parts.push(fileLink);
 				}
 
-				const md = new MarkdownString(parts.join('\n\n'), { supportHtml: true });
+				const md = new MarkdownString('\n\n' + parts.join('\n\n') + '\n\n', { supportHtml: true });
 				md.isTrusted = true;
 				progress([{
 					kind: 'markdownContent',
