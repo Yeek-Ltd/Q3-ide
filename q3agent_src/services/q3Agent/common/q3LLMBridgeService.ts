@@ -159,6 +159,10 @@ export class Q3LLMBridgeService extends Disposable implements IQ3LLMBridgeServic
 
 		let streamDone = false;
 		let lastProgressTime = 0;
+		let streamedLen = 0;
+		let streamingBlocked = false;
+		const STREAM_LOOKAHEAD_CHARS = 180;
+		const RAW_TOOL_SYNTAX_RE = /<tool_call|\[TOOL_CALLS?\]|\{"name"\s*:/i;
 		const READ_TIMEOUT_MS = 120000;
 		try {
 		for (;;) {
@@ -196,8 +200,20 @@ export class Q3LLMBridgeService extends Disposable implements IQ3LLMBridgeServic
 					const delta = data.choices?.[0]?.delta;
 					if (delta?.content) {
 						fullContent += delta.content;
+						if (!streamingBlocked && toolCalls.length === 0) {
+							if (RAW_TOOL_SYNTAX_RE.test(fullContent)) {
+								streamingBlocked = true;
+							} else if (streamedLen > 0) {
+								onToken(delta.content);
+								streamedLen = fullContent.length;
+							} else if (fullContent.length >= STREAM_LOOKAHEAD_CHARS) {
+								onToken(fullContent);
+								streamedLen = fullContent.length;
+							}
+						}
 					}
 					if (delta?.tool_calls) {
+						streamingBlocked = true;
 						for (const tc of delta.tool_calls) {
 							const idx = tc.index ?? 0;
 							if (!toolCalls[idx]) {
@@ -282,8 +298,8 @@ export class Q3LLMBridgeService extends Disposable implements IQ3LLMBridgeServic
 			}
 		}
 
-		// Only emit text to UI after tool call extraction so raw tool syntax and pre-tool false claims are not streamed
-		if (toolCalls.length === 0 && fullContent) {
+		// Emit buffered short replies (< STREAM_LOOKAHEAD_CHARS) once we know no tool call occurred
+		if (streamedLen === 0 && toolCalls.length === 0 && fullContent) {
 			onToken(fullContent);
 		}
 
