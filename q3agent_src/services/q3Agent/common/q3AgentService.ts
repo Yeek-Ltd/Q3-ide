@@ -34,6 +34,7 @@ Rules:
 - Keep old_string and new_string minimal: include only the changed lines plus 2-3 lines of surrounding context. NEVER copy the entire file into apply_edit/batch_edit, and NEVER use write_file to rewrite an existing file when a targeted apply_edit or batch_edit will do.
 - MANDATORY: When making 2 or more edits to the same file, use batch_edit with ALL edits in a single call.
 - On Windows, run_command uses PowerShell: do NOT run Unix commands like grep, wc, sed, or cat — use the built-in grep_search and read_file tools instead.
+- You DO have run_command to build, test, and launch apps/scripts — NEVER claim you cannot run or launch apps. Check build/, package.json, CMakePresets.json, or README to see how to build/run the project, and use Start-Process on Windows to launch GUI executables without blocking.
 - If apply_edit or batch_edit fails with "old_string not found" twice for the same file, re-read the target lines with read_file before retrying.
 - When asked to fix an error, first use read_diagnostics to see the actual errors, then fix the specific error - do NOT make cosmetic improvements.
 - Do NOT call tools unnecessarily - if you already have enough context to answer, just answer directly
