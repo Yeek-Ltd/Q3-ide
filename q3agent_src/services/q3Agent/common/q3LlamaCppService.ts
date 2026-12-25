@@ -4,13 +4,13 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { Disposable } from '../../../../base/common/lifecycle.js';
-import { isWindows } from '../../../../base/common/platform.js';
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { ITerminalService } from '../../../contrib/terminal/browser/terminal.js';
 import { IFileService } from '../../../../platform/files/common/files.js';
+import { IPathService } from '../../path/common/pathService.js';
 import { VSBuffer } from '../../../../base/common/buffer.js';
 import { URI } from '../../../../base/common/uri.js';
 import { IQ3LlamaCppService } from './q3Agent.js';
@@ -36,6 +36,7 @@ export class Q3LlamaCppService extends Disposable implements IQ3LlamaCppService 
 		@ILogService private readonly _logService: ILogService,
 		@ITerminalService private readonly _terminalService: ITerminalService,
 		@IFileService private readonly _fileService: IFileService,
+		@IPathService private readonly _pathService: IPathService,
 	) {
 		super();
 		this._register({ dispose: () => this.stop() });
@@ -73,28 +74,29 @@ export class Q3LlamaCppService extends Disposable implements IQ3LlamaCppService 
 		if (customPath) {
 			return customPath;
 		}
-		return '';
+		return this._getServerBinaryPath();
 	}
 
-	private _buildServerArgs(): string[] {
-		const modelPath = this._configService.getValue<string>('q3.agent.llamacpp.modelPath');
+	private _dirname(filePath: string): string {
+		const idx = Math.max(filePath.lastIndexOf('\\'), filePath.lastIndexOf('/'));
+		return idx > 0 ? filePath.substring(0, idx) : '';
+	}
+
+	private _buildServerArgs(forYamlCmd: boolean = true): string[] {
+		const modelPath = this._configService.getValue<string>('q3.agent.llamacpp.modelPath') || '';
 		const ctxSize = this._configService.getValue<number>('q3.agent.llamacpp.ctxSize') || 32768;
 		const kvCacheType = this._configService.getValue<string>('q3.agent.llamacpp.kvCacheType') || 'q8_0';
 		const moeOffload = this._configService.getValue<boolean>('q3.agent.llamacpp.moeOffload') ?? false;
+		const nCpuMoe = this._configService.getValue<number>('q3.agent.llamacpp.nCpuMoe') ?? 26;
 		const gpuLayers = this._configService.getValue<number>('q3.agent.llamacpp.gpuLayers') || 99;
 		const model = this._configService.getValue<string>('q3.agent.model') || 'qwen3-coder:30b';
 
 		const args: string[] = [
-			'--model', `"${modelPath}"`,
+			'--model', forYamlCmd ? `"${modelPath}"` : modelPath,
 			'--ctx-size', String(ctxSize),
 			'--n-gpu-layers', String(gpuLayers),
 			'--flash-attn', 'on',
 			'--jinja',
-			'--repeat-penalty', '1.05',
-			'--repeat-last-n', '-1',
-			'--temp', '0.7',
-			'--top-p', '0.8',
-			'--top-k', '20',
 			'-np', '1',
 			'--alias', model,
 		];
@@ -102,9 +104,11 @@ export class Q3LlamaCppService extends Disposable implements IQ3LlamaCppService 
 		// KV cache quantization
 		args.push('-ctk', kvCacheType, '-ctv', kvCacheType);
 
-		// MoE expert offloading to CPU
-		if (moeOffload) {
-			args.push('-ot', '".ffn_.*_exps.=CPU"');
+		// Partial MoE offload (--n-cpu-moe N) keeps remaining expert layers on GPU for ~2x speed
+		if (nCpuMoe > 0) {
+			args.push('--n-cpu-moe', String(nCpuMoe));
+		} else if (moeOffload) {
+			args.push('-ot', forYamlCmd ? '".ffn_.*_exps.=CPU"' : '.ffn_.*_exps.=CPU');
 		}
 
 		return args;
@@ -172,11 +176,9 @@ export class Q3LlamaCppService extends Disposable implements IQ3LlamaCppService 
 			return false;
 		}
 
-		// Write config file to .q3ide/llamacpp/llama-swap.yaml
-		const configDir = this._getConfigDir();
-		const configPath = `${configDir}\\llama-swap.yaml`;
+		// Write config file to ~/.q3ide/llamacpp/llama-swap.yaml
+		const configUri = await this._getConfigUri();
 		try {
-			const configUri = URI.file(configPath);
 			await this._fileService.writeFile(configUri, VSBuffer.fromString(configContent));
 		} catch (err: any) {
 			this._logService.error('[Q3LlamaCpp] Failed to write llama-swap config:', err);
@@ -185,15 +187,21 @@ export class Q3LlamaCppService extends Disposable implements IQ3LlamaCppService 
 		}
 
 		const port = this.getPort();
-		const swapDir = llamaSwapPath.substring(0, llamaSwapPath.lastIndexOf('\\'));
-		const cmd = `& "${llamaSwapPath}" --config "${configPath}" -listen :${port}`;
-		this._logService.info('[Q3LlamaCpp] Command:', cmd);
+		const swapDir = this._dirname(llamaSwapPath);
+		const swapArgs = ['--config', configUri.fsPath, '-listen', `127.0.0.1:${port}`];
+		this._logService.info('[Q3LlamaCpp] Launching:', llamaSwapPath, swapArgs.join(' '));
 
 		try {
-			this._terminal = await this._terminalService.createTerminal({ config: { name: 'Q3 LlamaCpp Server (llama-swap)', cwd: swapDir, isTransient: true } });
+			this._terminal = await this._terminalService.createTerminal({
+				config: {
+					name: 'Q3 LlamaCpp Server (llama-swap)',
+					executable: llamaSwapPath,
+					args: swapArgs,
+					cwd: swapDir || undefined,
+					isTransient: true,
+				},
+			});
 			this._terminalService.setActiveInstance(this._terminal);
-			await new Promise(resolve => setTimeout(resolve, 1000));
-			this._terminal.sendText(cmd, true);
 		} catch (err: any) {
 			this._logService.error('[Q3LlamaCpp] Failed to create terminal:', err);
 			this._setState('error');
@@ -223,17 +231,21 @@ export class Q3LlamaCppService extends Disposable implements IQ3LlamaCppService 
 
 		this._logService.info('[Q3LlamaCpp] Starting llama-server via terminal:', binaryPath);
 
-		const args = this._buildServerArgs();
-		const port = this.getPort();
-		const binaryDir = binaryPath.substring(0, binaryPath.lastIndexOf('\\'));
-		const cmd = `& "${binaryPath}" ${args.join(' ')} --port ${port}`;
-		this._logService.info('[Q3LlamaCpp] Command:', cmd);
+		const args = [...this._buildServerArgs(false), '--port', String(this.getPort())];
+		const binaryDir = this._dirname(binaryPath);
+		this._logService.info('[Q3LlamaCpp] Launching:', binaryPath, args.join(' '));
 
 		try {
-			this._terminal = await this._terminalService.createTerminal({ config: { name: 'Q3 LlamaCpp Server', cwd: binaryDir, isTransient: true } });
+			this._terminal = await this._terminalService.createTerminal({
+				config: {
+					name: 'Q3 LlamaCpp Server',
+					executable: binaryPath,
+					args,
+					cwd: binaryDir || undefined,
+					isTransient: true,
+				},
+			});
 			this._terminalService.setActiveInstance(this._terminal);
-			await new Promise(resolve => setTimeout(resolve, 1000));
-			this._terminal.sendText(cmd, true);
 		} catch (err: any) {
 			this._logService.error('[Q3LlamaCpp] Failed to create terminal:', err);
 			this._setState('error');
@@ -252,15 +264,9 @@ export class Q3LlamaCppService extends Disposable implements IQ3LlamaCppService 
 		}
 	}
 
-	private _getConfigDir(): string {
-		try {
-			const os = globalThis.require('os');
-			const path = globalThis.require('path');
-			const dir = path.join(os.homedir(), '.q3ide', 'llamacpp');
-			return dir;
-		} catch {
-			return 'C:\\Users\\Ceete\\.q3ide\\llamacpp';
-		}
+	private async _getConfigUri(): Promise<URI> {
+		const homeUri = await this._pathService.userHome({ preferLocal: true });
+		return URI.joinPath(homeUri, '.q3ide', 'llamacpp', 'llama-swap.yaml');
 	}
 
 	private async _waitForReady(timeoutMs: number): Promise<boolean> {
@@ -297,37 +303,20 @@ export class Q3LlamaCppService extends Disposable implements IQ3LlamaCppService 
 
 	async stop(): Promise<void> {
 		if (this._terminal) {
-			this._logService.info('[Q3LlamaCpp] Stopping llama-server (sending Ctrl+C to terminal)');
+			this._logService.info('[Q3LlamaCpp] Stopping managed llama server terminal');
 			try {
 				this._terminal.sendText('\x03', false);
 			} catch {
 				// Terminal may have already been disposed
 			}
+			try {
+				this._terminal.dispose();
+			} catch {
+				// Ignore dispose errors
+			}
 			this._terminal = undefined;
 		}
-		// Force-kill any lingering llama-swap and llama-server processes via terminal
-		await this._killViaTerminal(
-			isWindows
-				? 'powershell -NoProfile -Command "Get-Process llama* -ErrorAction SilentlyContinue | Stop-Process -Force"'
-				: 'pkill -f llama-swap; pkill -f llama-server'
-		);
 		this._setState('stopped');
-	}
-
-	private async _killViaTerminal(cmd: string): Promise<void> {
-		try {
-			const term = await this._terminalService.createTerminal({ config: { name: 'Q3 Kill', isTransient: true } });
-			this._terminalService.setActiveInstance(term);
-			// Wait for the terminal shell to be ready before sending text
-			await new Promise(resolve => setTimeout(resolve, 1000));
-			term.sendText(cmd, true);
-			this._logService.info(`[Q3LlamaCpp] Kill command sent to terminal: ${cmd}`);
-			// Give the command time to execute before disposing
-			await new Promise(resolve => setTimeout(resolve, 3000));
-			try { term.dispose(); } catch { }
-		} catch (err: any) {
-			this._logService.error('[Q3LlamaCpp] Failed to create kill terminal:', err);
-		}
 	}
 
 	private _sleep(ms: number): Promise<void> {

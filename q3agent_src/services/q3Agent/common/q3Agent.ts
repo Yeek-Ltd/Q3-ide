@@ -45,6 +45,8 @@ export const IQ3LLMBridgeService = createDecorator<IQ3LLMBridgeService>('q3LLMBr
 export interface IQ3ChatMessage {
 	role: 'system' | 'user' | 'assistant' | 'tool';
 	content: string;
+	fullContent?: string;
+	isNudge?: boolean;
 	toolCalls?: IQ3ToolCall[];
 	toolCallId?: string;
 	toolName?: string;
@@ -57,6 +59,8 @@ export interface IQ3ToolCall {
 		name: string;
 		arguments: string;
 	};
+	invalidArgs?: boolean;
+	rawArguments?: string;
 }
 
 export interface IQ3ToolProperty {
@@ -97,6 +101,7 @@ export interface IQ3LLMResponse {
 	toolCalls: IQ3ToolCall[];
 	usage?: IQ3TokenUsage;
 	textParsedToolCalls?: boolean;
+	finishReason?: 'stop' | 'tool_calls' | 'length' | 'timeout' | string;
 }
 
 export interface IQ3FIMRequest {
@@ -109,7 +114,7 @@ export interface IQ3LLMBridgeService {
 	readonly _serviceBrand: undefined;
 
 	chat(model: string, messages: IQ3ChatMessage[], tools?: IQ3ToolDefinition[], options?: { temperature?: number; maxTokens?: number }): Promise<IQ3LLMResponse>;
-	chatStream(model: string, messages: IQ3ChatMessage[], tools: IQ3ToolDefinition[], options: { temperature: number; maxTokens: number }, onToken: (token: string) => void): Promise<IQ3LLMResponse>;
+	chatStream(model: string, messages: IQ3ChatMessage[], tools: IQ3ToolDefinition[], options: { temperature: number; maxTokens: number }, onToken: (token: string) => void, onProgress?: (status: string) => void): Promise<IQ3LLMResponse>;
 	complete(model: string, request: IQ3FIMRequest, options?: { temperature?: number; maxTokens?: number }): Promise<string>;
 	cancel(): void;
 }
@@ -134,6 +139,7 @@ export const IQ3AgentService = createDecorator<IQ3AgentService>('q3AgentService'
 
 export interface IQ3AgentRequest {
 	prompt: string;
+	readOnly?: boolean;
 	context?: {
 		activeFile?: {
 			path: string;
@@ -172,6 +178,7 @@ export interface IQ3AgentService {
 
 	isRunning(): boolean;
 	cancel(): void;
+	clearHistory(): void;
 	send(request: IQ3AgentRequest): Promise<void>;
 	resolveApproval(toolCallId: string, approved: boolean): void;
 	modifyApprovalArgs(toolCallId: string, modifiedArgs: string): void;

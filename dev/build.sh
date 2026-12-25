@@ -6,11 +6,11 @@
 ###
 
 export APP_NAME="Q3 IDE"
-export ASSETS_REPOSITORY="yeekcay/Q3-ide"
+export ASSETS_REPOSITORY="Yeek-Ltd/Q3-ide"
 export BINARY_NAME="q3ide"
 export CI_BUILD="no"
-export GH_REPO_PATH="yeekcay/Q3-ide"
-export ORG_NAME="yeekcay"
+export GH_REPO_PATH="Yeek-Ltd/Q3-ide"
+export ORG_NAME="Yeek-Ltd"
 export SHOULD_BUILD="yes"
 export SKIP_ASSETS="yes"
 export SKIP_BUILD="no"
@@ -27,7 +27,7 @@ while getopts ":dilops" opt; do
       export SKIP_SOURCE="yes"
       ;;
     i)
-      export ASSETS_REPOSITORY="yeekcay/Q3-ide"
+      export ASSETS_REPOSITORY="Yeek-Ltd/Q3-ide"
       export BINARY_NAME="q3ide-insiders"
       export VSCODE_QUALITY="insider"
       ;;

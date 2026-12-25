@@ -40,7 +40,7 @@ configurationRegistry.registerConfiguration({
 		},
 		'q3.agent.endpoint': {
 			type: 'string',
-			default: 'http://127.0.0.1:8081',
+			default: 'http://127.0.0.1:8080',
 			description: nls.localize('q3.agent.endpoint', 'The llama-swap API endpoint URL.'),
 			scope: ConfigurationScope.APPLICATION,
 		},
@@ -87,21 +87,15 @@ configurationRegistry.registerConfiguration({
 		'q3.agent.llamacpp.moeOffload': {
 			type: 'boolean',
 			default: true,
-			description: nls.localize('q3.agent.llamacpp.moeOffload', 'Offload MoE expert layers to CPU. Reduces VRAM usage for MoE models like Qwen3-Coder-30B.'),
+			description: nls.localize('q3.agent.llamacpp.moeOffload', 'Offload MoE expert layers to CPU when nCpuMoe is 0. Reduces VRAM usage for MoE models like Qwen3-Coder-30B.'),
 			scope: ConfigurationScope.APPLICATION,
 		},
-		'q3.agent.llamacpp.triAttention': {
-			type: 'boolean',
-			default: false,
-			description: nls.localize('q3.agent.llamacpp.triAttention', 'Enable TriAttention KV cache pruning. Reduces memory for long contexts. Requires calibration file.'),
-			scope: ConfigurationScope.APPLICATION,
-		},
-		'q3.agent.llamacpp.triAttentionBudget': {
+		'q3.agent.llamacpp.nCpuMoe': {
 			type: 'number',
-			default: 4096,
-			minimum: 512,
-			maximum: 32768,
-			description: nls.localize('q3.agent.llamacpp.triAttentionBudget', 'Maximum tokens to keep in KV cache when TriAttention is enabled.'),
+			default: 26,
+			minimum: 0,
+			maximum: 999,
+			description: nls.localize('q3.agent.llamacpp.nCpuMoe', 'Number of MoE expert layers to keep on CPU (--n-cpu-moe). Remaining MoE layers stay on GPU for ~2x faster generation (26 is optimal for 12GB VRAM with Qwen3-30B Q4_K_XL). Set to 0 to fall back to moeOffload.'),
 			scope: ConfigurationScope.APPLICATION,
 		},
 		'q3.agent.llamacpp.gpuLayers': {
@@ -134,17 +128,17 @@ configurationRegistry.registerConfiguration({
 		},
 		'q3.agent.temperature': {
 			type: 'number',
-			default: 0,
+			default: 0.1,
 			minimum: 0,
 			maximum: 2,
-			description: nls.localize('q3.agent.temperature', 'Temperature for LLM generation (0=deterministic, 2=creative).'),
+			description: nls.localize('q3.agent.temperature', 'Temperature for LLM generation (0=deterministic, 2=creative). Low values (0.0-0.2) are recommended for reliable tool calling and file edits.'),
 			scope: ConfigurationScope.APPLICATION,
 		},
 		'q3.agent.maxTokens': {
 			type: 'number',
-			default: 4096,
+			default: 16384,
 			minimum: 256,
-			maximum: 32768,
+			maximum: 65536,
 			description: nls.localize('q3.agent.maxTokens', 'Maximum number of tokens to generate per response.'),
 			scope: ConfigurationScope.APPLICATION,
 		},

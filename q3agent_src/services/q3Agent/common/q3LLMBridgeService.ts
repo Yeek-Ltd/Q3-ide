@@ -56,8 +56,9 @@ export class Q3LLMBridgeService extends Disposable implements IQ3LLMBridgeServic
 				return msg;
 			}),
 			stream: false,
-			temperature: options?.temperature ?? 0.7,
-			max_tokens: options?.maxTokens ?? 4096,
+			temperature: options?.temperature ?? 0.1,
+			max_tokens: options?.maxTokens ?? 16384,
+			top_p: 0.95,
 		};
 		if (tools && tools.length > 0) {
 			body.tools = tools;
@@ -66,16 +67,23 @@ export class Q3LLMBridgeService extends Disposable implements IQ3LLMBridgeServic
 		const respText = await this._requestWithRetry(`${this.getEndpoint()}/v1/chat/completions`, JSON.stringify(body));
 		const data = JSON.parse(respText) as any;
 		const choice = data.choices?.[0];
+		const finishReason: string | undefined = choice?.finish_reason;
 		const msg = choice?.message || {};
 		let content = msg.content || '';
-		let toolCalls: IQ3ToolCall[] = (msg.tool_calls || []).map((tc: any) => ({
-			id: tc.id || `call_${Date.now()}`,
-			type: 'function' as const,
-			function: {
-				name: tc.function?.name || '',
-				arguments: typeof tc.function?.arguments === 'string' ? tc.function.arguments : JSON.stringify(tc.function?.arguments || {}),
-			},
-		}));
+		let toolCalls: IQ3ToolCall[] = (msg.tool_calls || []).map((tc: any) => {
+			const rawArgs = typeof tc.function?.arguments === 'string' ? tc.function.arguments : JSON.stringify(tc.function?.arguments || {});
+			const repaired = this._repairToolCallArgs(rawArgs);
+			return {
+				id: tc.id || `call_${Date.now()}`,
+				type: 'function' as const,
+				function: {
+					name: tc.function?.name || '',
+					arguments: repaired.args,
+				},
+				invalidArgs: !repaired.valid,
+				rawArguments: !repaired.valid ? rawArgs : undefined,
+			};
+		});
 
 		let textParsedToolCalls = false;
 		if (toolCalls.length === 0 && content) {
@@ -92,14 +100,15 @@ export class Q3LLMBridgeService extends Disposable implements IQ3LLMBridgeServic
 			toolCalls,
 			usage: this._parseOpenAIUsage(data.usage),
 			textParsedToolCalls,
+			finishReason,
 		};
 	}
 
-	async chatStream(model: string, messages: IQ3ChatMessage[], tools: IQ3ToolDefinition[], options: { temperature: number; maxTokens: number }, onToken: (token: string) => void): Promise<IQ3LLMResponse> {
-		return this._chatStreamOpenAI(model, messages, tools, options, onToken);
+	async chatStream(model: string, messages: IQ3ChatMessage[], tools: IQ3ToolDefinition[], options: { temperature: number; maxTokens: number }, onToken: (token: string) => void, onProgress?: (status: string) => void): Promise<IQ3LLMResponse> {
+		return this._chatStreamOpenAI(model, messages, tools, options, onToken, onProgress);
 	}
 
-	private async _chatStreamOpenAI(model: string, messages: IQ3ChatMessage[], tools: IQ3ToolDefinition[], options: { temperature: number; maxTokens: number }, onToken: (token: string) => void): Promise<IQ3LLMResponse> {
+	private async _chatStreamOpenAI(model: string, messages: IQ3ChatMessage[], tools: IQ3ToolDefinition[], options: { temperature: number; maxTokens: number }, onToken: (token: string) => void, onProgress?: (status: string) => void): Promise<IQ3LLMResponse> {
 		this._abortController = new AbortController();
 
 		const body: any = {
@@ -120,6 +129,7 @@ export class Q3LLMBridgeService extends Disposable implements IQ3LLMBridgeServic
 			stream: true,
 			temperature: options.temperature,
 			max_tokens: options.maxTokens,
+			top_p: 0.95,
 			tools,
 		};
 
@@ -145,21 +155,28 @@ export class Q3LLMBridgeService extends Disposable implements IQ3LLMBridgeServic
 		let usage: IQ3TokenUsage | undefined;
 		let lineBuffer = '';
 		let textParsedToolCalls = false;
+		let finishReason: string | undefined;
 
 		let streamDone = false;
+		let lastProgressTime = 0;
 		const READ_TIMEOUT_MS = 120000;
 		try {
 		for (;;) {
 			const readPromise = reader.read();
 			let timeoutId: ReturnType<typeof setTimeout> | undefined;
+			let timedOut = false;
 			const timeoutPromise = new Promise<{ done: true; value: undefined }>((resolve) => {
-				timeoutId = setTimeout(() => resolve({ done: true, value: undefined }), READ_TIMEOUT_MS);
+				timeoutId = setTimeout(() => {
+					timedOut = true;
+					resolve({ done: true, value: undefined });
+				}, READ_TIMEOUT_MS);
 			});
 			const { done, value } = await Promise.race([readPromise, timeoutPromise]);
 			if (timeoutId) { clearTimeout(timeoutId); }
 			if (done) {
-				if (!value) {
-					console.warn('[Q3LLMBridge] Stream read timed out after', READ_TIMEOUT_MS, 'ms, treating as end of stream');
+				if (timedOut) {
+					console.warn('[Q3LLMBridge] Stream read timed out after', READ_TIMEOUT_MS, 'ms');
+					finishReason = 'timeout';
 				}
 				break;
 			}
@@ -179,7 +196,6 @@ export class Q3LLMBridgeService extends Disposable implements IQ3LLMBridgeServic
 					const delta = data.choices?.[0]?.delta;
 					if (delta?.content) {
 						fullContent += delta.content;
-						onToken(delta.content);
 					}
 					if (delta?.tool_calls) {
 						for (const tc of delta.tool_calls) {
@@ -196,14 +212,26 @@ export class Q3LLMBridgeService extends Disposable implements IQ3LLMBridgeServic
 							}
 							if (tc.function?.arguments) {
 								toolCalls[idx].function.arguments += tc.function.arguments;
+								if (onProgress) {
+									const now = Date.now();
+									if (now - lastProgressTime >= 1000) {
+										lastProgressTime = now;
+										const name = toolCalls[idx].function.name || 'tool';
+										const kb = (toolCalls[idx].function.arguments.length / 1024).toFixed(1);
+										onProgress(`Generating ${name} (${kb} KB)...`);
+									}
+								}
 							}
 						}
 					}
 					if (data.usage) {
 						usage = this._parseOpenAIUsage(data.usage);
 					}
-					const finishReason = data.choices?.[0]?.finish_reason;
-					if (finishReason === 'stop' || finishReason === 'tool_calls' || finishReason === 'length') {
+					const chunkFinishReason = data.choices?.[0]?.finish_reason;
+					if (chunkFinishReason) {
+						finishReason = chunkFinishReason;
+					}
+					if (chunkFinishReason === 'stop' || chunkFinishReason === 'tool_calls' || chunkFinishReason === 'length') {
 						streamDone = true;
 						break;
 					}
@@ -224,17 +252,19 @@ export class Q3LLMBridgeService extends Disposable implements IQ3LLMBridgeServic
 		// Filter out empty tool calls
 		toolCalls = toolCalls.filter(tc => tc.function.name);
 
-	// Only stream text to UI if there are no tool calls  prevents false claims
-	// from appearing before tool execution
-	// Token streaming is now done per-delta in the loop above
-
 		// Validate and repair tool call arguments JSON
 		for (const tc of toolCalls) {
-			tc.function.arguments = this._validateToolCallArgs(tc.function.arguments);
+			const rawArgs = tc.function.arguments;
+			const repaired = this._repairToolCallArgs(rawArgs);
+			tc.function.arguments = repaired.args;
+			if (!repaired.valid) {
+				tc.invalidArgs = true;
+				tc.rawArguments = rawArgs;
+			}
 		}
 
 		if (toolCalls.length > 0) {
-			console.warn('[Q3LLMBridge] (llama.cpp) Got', toolCalls.length, 'native tool calls:', toolCalls.map(tc => tc.function.name).join(', '));
+			console.warn('[Q3LLMBridge] (llama.cpp) Got', toolCalls.length, 'native tool calls:', toolCalls.map(tc => tc.function.name).join(', '), 'finishReason:', finishReason);
 		}
 
 		fullContent = fullContent.replace(/\[TOOL_CALLS?\]/g, '').trim();
@@ -252,7 +282,12 @@ export class Q3LLMBridgeService extends Disposable implements IQ3LLMBridgeServic
 			}
 		}
 
-		return { content: fullContent, toolCalls, usage, textParsedToolCalls };
+		// Only emit text to UI after tool call extraction so raw tool syntax and pre-tool false claims are not streamed
+		if (toolCalls.length === 0 && fullContent) {
+			onToken(fullContent);
+		}
+
+		return { content: fullContent, toolCalls, usage, textParsedToolCalls, finishReason };
 	}
 
 	async complete(model: string, request: IQ3FIMRequest, options?: { temperature?: number; maxTokens?: number }): Promise<string> {
@@ -362,30 +397,81 @@ export class Q3LLMBridgeService extends Disposable implements IQ3LLMBridgeServic
 
 	private async _nodePostStream(url: string, body: string, signal?: AbortSignal): Promise<{ ok: boolean; status: number; body: ReadableStream<Uint8Array> }> {
 		const cts = new CancellationTokenSource();
+		const onAbort = () => cts.cancel();
 		if (signal) {
 			if (signal.aborted) {
 				cts.cancel();
 			} else {
-				signal.addEventListener('abort', () => cts.cancel());
+				signal.addEventListener('abort', onAbort, { once: true });
 			}
 		}
-		const context = await this._requestService.request({
-			url,
-			type: 'POST',
-			data: body,
-			headers: { 'Content-Type': 'application/json' },
-			callSite: 'q3agent',
-		}, cts.token);
+		let context;
+		try {
+			context = await this._requestService.request({
+				url,
+				type: 'POST',
+				data: body,
+				headers: { 'Content-Type': 'application/json' },
+				callSite: 'q3agent',
+			}, cts.token);
+		} catch (err) {
+			signal?.removeEventListener('abort', onAbort);
+			cts.dispose();
+			throw err;
+		}
 		const status = context.res.statusCode ?? 0;
 		const ok = status >= 200 && status < 300;
+		let closed = false;
+		let abortStreamListener: (() => void) | undefined;
+		const cleanup = () => {
+			if (abortStreamListener && signal) {
+				signal.removeEventListener('abort', abortStreamListener);
+				abortStreamListener = undefined;
+			}
+			signal?.removeEventListener('abort', onAbort);
+			cts.dispose();
+		};
 		const stream = new ReadableStream<Uint8Array>({
 			start(controller) {
-				context.stream.on('data', chunk => { controller.enqueue(chunk.buffer); });
-				context.stream.on('end', () => { controller.close(); });
-				context.stream.on('error', e => { controller.error(e); });
+				context.stream.on('data', chunk => {
+					if (!closed) {
+						controller.enqueue(chunk.buffer);
+					}
+				});
+				context.stream.on('end', () => {
+					if (!closed) {
+						closed = true;
+						controller.close();
+					}
+					cleanup();
+				});
+				context.stream.on('error', e => {
+					if (!closed) {
+						closed = true;
+						controller.error(e);
+					}
+					cleanup();
+				});
 				if (signal) {
-					signal.addEventListener('abort', () => { cts.cancel(); controller.error(new Error('Aborted')); });
+					abortStreamListener = () => {
+						cts.cancel();
+						if (!closed) {
+							closed = true;
+							controller.error(new Error('Aborted'));
+						}
+						cleanup();
+					};
+					if (signal.aborted) {
+						abortStreamListener();
+					} else {
+						signal.addEventListener('abort', abortStreamListener, { once: true });
+					}
 				}
+			},
+			cancel() {
+				closed = true;
+				cts.cancel();
+				cleanup();
 			},
 		});
 		return { ok, status, body: stream };
@@ -425,7 +511,9 @@ export class Q3LLMBridgeService extends Disposable implements IQ3LLMBridgeServic
 			let paramMatch: RegExpExecArray | null;
 			const paramRegex = new RegExp(xmlParamRegex);
 			while ((paramMatch = paramRegex.exec(inner)) !== null) {
-				args[paramMatch[1]] = paramMatch[2].trim();
+				const key = paramMatch[1];
+				const rawVal = paramMatch[2].replace(/^\r?\n/, '').replace(/\r?\n$/, '');
+				args[key] = this._coerceXmlParamValue(key, rawVal);
 			}
 
 			toolCalls.push({
@@ -436,6 +524,24 @@ export class Q3LLMBridgeService extends Disposable implements IQ3LLMBridgeServic
 					arguments: JSON.stringify(args),
 				},
 			});
+		}
+
+		// Detect truncated XML tool call (opening <function=name> without closing </function>)
+		if (toolCalls.length === 0) {
+			const unclosedXml = content.match(/<function=(\w+)>[\s\S]*$/);
+			if (unclosedXml) {
+				toolCalls.push({
+					id: `call_${Date.now()}_0`,
+					type: 'function',
+					function: {
+						name: unclosedXml[1],
+						arguments: '{}',
+					},
+					invalidArgs: true,
+					rawArguments: unclosedXml[0],
+				});
+				remainingText = content.slice(0, unclosedXml.index).trim();
+			}
 		}
 
 		if (toolCalls.length > 0) {
@@ -494,13 +600,17 @@ export class Q3LLMBridgeService extends Disposable implements IQ3LLMBridgeServic
 			const ichatRegex = /<\uFF5Ctool\u2581call\u2581begin\uFF5C>function<\uFF5Ctool\u2581sep\uFF5C>(\w+)<\uFF5Ctool\u2581call\u2581args\u2581begin\uFF5C>([\s\S]*?)<\uFF5Ctool\u2581call\u2581end\uFF5C>/g;
 			let ichatMatch: RegExpExecArray | null;
 			while ((ichatMatch = ichatRegex.exec(content)) !== null) {
+				const rawArgs = ichatMatch[2].trim();
+				const repaired = this._repairToolCallArgs(rawArgs);
 				toolCalls.push({
 					id: `call_${Date.now()}_${toolCalls.length}`,
 					type: 'function',
 					function: {
 						name: ichatMatch[1],
-						arguments: ichatMatch[2].trim(),
+						arguments: repaired.args,
 					},
+					invalidArgs: !repaired.valid,
+					rawArguments: !repaired.valid ? rawArgs : undefined,
 				});
 			}
 			if (toolCalls.length > 0) {
@@ -537,65 +647,60 @@ export class Q3LLMBridgeService extends Disposable implements IQ3LLMBridgeServic
 		return { toolCalls, remainingText };
 	}
 
+	private _coerceXmlParamValue(key: string, rawVal: string): unknown {
+		const trimmed = rawVal.trim();
+		if (key === 'replace_all') {
+			if (trimmed === 'true') { return true; }
+			if (trimmed === 'false') { return false; }
+		}
+		if (key === 'start_line' || key === 'end_line') {
+			const num = Number(trimmed);
+			if (!Number.isNaN(num) && Number.isFinite(num)) {
+				return num;
+			}
+		}
+		if (key === 'edits' || ((trimmed.startsWith('[') && trimmed.endsWith(']')) && key !== 'old_string' && key !== 'new_string' && key !== 'content')) {
+			try {
+				return JSON.parse(trimmed);
+			} catch {
+				return rawVal;
+			}
+		}
+		if (key === 'path' || key === 'pattern' || key === 'include' || key === 'command' || key === 'message') {
+			return trimmed;
+		}
+		return rawVal;
+	}
+
 	private _validateToolCallArgs(args: string): string {
-		if (!args) { return '{}'; }
+		return this._repairToolCallArgs(args).args;
+	}
+
+	private _repairToolCallArgs(args: string): { valid: boolean; args: string } {
+		if (!args || !args.trim()) {
+			return { valid: true, args: '{}' };
+		}
 		try {
 			JSON.parse(args);
-			return args;
+			return { valid: true, args };
 		} catch {
-			// JSON is invalid - try to repair common issues
 			console.warn('[Q3LLMBridge] Invalid tool call args JSON, attempting repair. Length:', args.length);
 			try {
-				// Attempt 1: Try parsing as-is (maybe just trailing content)
 				const trimmed = args.trim();
 				JSON.parse(trimmed);
-				return trimmed;
+				return { valid: true, args: trimmed };
 			} catch {
-				// Attempt 2: Try to find the first valid JSON object in the string
 				const jsonMatch = args.match(/\{[\s\S]*\}/);
 				if (jsonMatch) {
 					try {
 						JSON.parse(jsonMatch[0]);
-						return jsonMatch[0];
+						return { valid: true, args: jsonMatch[0] };
 					} catch {
 						// Still invalid, fall through
 					}
 				}
-				// Attempt 3: Try to close incomplete JSON (truncated by max_tokens)
-				// Count brace depth and try appending closing braces
-				const lastBrace = args.lastIndexOf('}');
-				const candidate = lastBrace > 0 ? args.substring(0, lastBrace + 1) : args;
-				try {
-					JSON.parse(candidate);
-					return candidate;
-				} catch {}
-				// Try adding closing braces based on depth
-				let depth = 0;
-				let inString = false;
-				let escape = false;
-				for (const ch of args) {
-					if (escape) { escape = false; continue; }
-					if (ch === '\\') { escape = true; continue; }
-					if (ch === '"') { inString = !inString; continue; }
-					if (inString) { continue; }
-					if (ch === '{') { depth++; }
-					else if (ch === '}') { depth--; }
-				}
-				if (depth > 0) {
-					const closed = args + '}'.repeat(depth);
-					try {
-						JSON.parse(closed);
-						return closed;
-					} catch {}
-				}
-				// Attempt 4: Extract path/content fields with regex for write_file/apply_edit
-				const pathMatch = args.match(/"path"\s*:\s*"([^"]+)"/);
-				if (pathMatch) {
-					console.warn('[Q3LLMBridge] Could not repair tool call args JSON, extracting path field');
-					return JSON.stringify({ path: pathMatch[1] });
-				}
-				console.warn('[Q3LLMBridge] Could not repair tool call args JSON, using empty object');
-				return '{}';
+				console.warn('[Q3LLMBridge] Could not repair tool call args JSON (likely truncated)');
+				return { valid: false, args: '{}' };
 			}
 		}
 	}

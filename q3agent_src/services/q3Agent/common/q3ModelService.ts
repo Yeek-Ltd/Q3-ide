@@ -12,7 +12,7 @@ import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { streamToBuffer } from '../../../../base/common/buffer.js';
 import { IQ3ModelService, IQ3ModelInfo, IQ3ModelPreset } from './q3Agent.js';
 
-const DEFAULT_ENDPOINT = 'http://127.0.0.1:8081';
+const DEFAULT_ENDPOINT = 'http://127.0.0.1:8080';
 
 export interface IQ3GGUFModelPreset {
 	name: string;
@@ -75,7 +75,12 @@ export class Q3ModelService extends Disposable implements IQ3ModelService {
 	}
 
 	getEndpoint(): string {
-		return this._configService.getValue<string>('q3.agent.endpoint') || DEFAULT_ENDPOINT;
+		const configured = this._configService.getValue<string>('q3.agent.endpoint');
+		if (configured) {
+			return configured;
+		}
+		const port = this._configService.getValue<number>('q3.agent.llamacpp.port');
+		return port ? `http://127.0.0.1:${port}` : DEFAULT_ENDPOINT;
 	}
 
 	getCurrentModel(): string {
@@ -96,6 +101,22 @@ export class Q3ModelService extends Disposable implements IQ3ModelService {
 			return this._installedCache;
 		}
 		try {
+			// Primary: OpenAI-compatible /v1/models (llama-swap / llama.cpp)
+			const openAiText = await this._request(`${this.getEndpoint()}/v1/models`, 'GET');
+			if (openAiText !== null) {
+				const data = JSON.parse(openAiText) as { data?: any[] };
+				if (Array.isArray(data.data)) {
+					this._installedCache = data.data.map((m: any) => ({
+						name: m.id || m.name || 'unknown',
+						parameterSize: m.meta?.n_params ? `${Math.round(m.meta.n_params / 1e9)}B` : 'unknown',
+						quantizationLevel: m.meta?.quantization || 'unknown',
+						size: m.meta?.size || 0,
+					}));
+					return this._installedCache;
+				}
+			}
+
+			// Fallback: Ollama-compatible /api/tags
 			const text = await this._request(`${this.getEndpoint()}/api/tags`, 'GET');
 			if (text === null) {
 				return [];
@@ -199,8 +220,11 @@ export class Q3ModelService extends Disposable implements IQ3ModelService {
 
 		// Download each file
 		const downloadedPaths: string[] = [];
-		const path = globalThis.require('path');
-		const fs = globalThis.require('fs');
+		const path = this._safeRequire('path');
+		const fs = this._safeRequire('fs');
+		if (!path || !fs) {
+			throw new Error('Local filesystem access is unavailable in this environment.');
+		}
 		for (const file of matchingFiles) {
 			const fileName = path.basename(file);
 			const localPath = path.join(modelsDir, fileName);
@@ -231,7 +255,10 @@ export class Q3ModelService extends Disposable implements IQ3ModelService {
 			throw new Error(`Download failed: ${res.status} ${res.statusText}`);
 		}
 
-		const fs = globalThis.require('fs');
+		const fs = this._safeRequire('fs');
+		if (!fs) {
+			throw new Error('Local filesystem access is unavailable in this environment.');
+		}
 		const total = parseInt(res.headers.get('content-length') || '0', 10);
 		const reader = res.body!.getReader();
 		const fileStream = fs.createWriteStream(localPath);

@@ -97,6 +97,7 @@ interface MatchedSliceResult {
 const LINE_COMPARISON_PASSES: Array<(value: string) => string> = [
 	(value) => value,
 	(value) => value.trimEnd(),
+	(value) => value.trim(),
 ];
 
 function normalizeLineForComparison(value: string): string {
@@ -272,7 +273,133 @@ function findMatchedSlice(
 		};
 	}
 
-	return findLineBasedMatch(haystack, needle);
+	const lineMatch = findLineBasedMatch(haystack, needle);
+	if (lineMatch !== null) {
+		return lineMatch;
+	}
+
+	// Fuzzy fallback: try matching with stripped indentation
+	const indentMatch = findIndentInsensitiveMatch(haystack, needle);
+	if (indentMatch !== null) {
+		return indentMatch;
+	}
+
+	// Final fallback: ignore blank-line insertions/deletions between non-empty lines
+	return findBlankLineInsensitiveMatch(haystack, needle);
+}
+
+/**
+ * Indentation-insensitive matching: strips all leading whitespace from both
+ * file and pattern lines, finds the match, then returns the canonical slice
+ * from the original file (preserving original indentation).
+ */
+function findIndentInsensitiveMatch(
+	haystack: string,
+	needle: string,
+): MatchedSliceResult | null {
+	const { lines, offsets } = buildLineIndex(haystack);
+	const patternLines = needle.split('\n');
+	const endsWithNewline = needle.endsWith('\n');
+
+	// Remove empty trailing line from pattern for matching
+	let effectivePattern = patternLines;
+	let removedTrailing = false;
+	if (effectivePattern.length > 1 && effectivePattern[effectivePattern.length - 1] === '') {
+		effectivePattern = effectivePattern.slice(0, -1);
+		removedTrailing = true;
+	}
+
+	if (effectivePattern.length === 0) {
+		return null;
+	}
+
+	// Strip all leading whitespace for comparison
+	const stripIndent = (s: string) => normalizeBasicCharacters(s).trim();
+	const idx = seekSequenceWithTransform(lines, effectivePattern, stripIndent);
+	if (idx !== null) {
+		return {
+			slice: sliceFromLines(
+				haystack,
+				offsets,
+				lines,
+				idx,
+				effectivePattern.length,
+				!removedTrailing && endsWithNewline,
+			),
+			removedTrailingFinalEmptyLine: removedTrailing,
+		};
+	}
+
+	return null;
+}
+
+/**
+ * Blank-line-insensitive matching: compares only non-empty trimmed lines so
+ * an extra or missing blank line in the model's old_string still resolves to
+ * the exact canonical slice from the file.
+ */
+function findBlankLineInsensitiveMatch(
+	haystack: string,
+	needle: string,
+): MatchedSliceResult | null {
+	const { lines, offsets } = buildLineIndex(haystack);
+	const normalize = (s: string) => normalizeBasicCharacters(s).trim();
+
+	const patternNonEmpty = needle.split('\n').map(normalize).filter(l => l.length > 0);
+	// Require at least 2 non-empty lines to avoid overly loose single-line matches
+	if (patternNonEmpty.length < 2) {
+		return null;
+	}
+
+	const fileNonEmpty: { text: string; lineIdx: number }[] = [];
+	for (let i = 0; i < lines.length; i++) {
+		const norm = normalize(lines[i]);
+		if (norm.length > 0) {
+			fileNonEmpty.push({ text: norm, lineIdx: i });
+		}
+	}
+
+	if (patternNonEmpty.length > fileNonEmpty.length) {
+		return null;
+	}
+
+	let matchStartPos = -1;
+	for (let i = 0; i <= fileNonEmpty.length - patternNonEmpty.length; i++) {
+		let ok = true;
+		for (let p = 0; p < patternNonEmpty.length; p++) {
+			if (fileNonEmpty[i + p].text !== patternNonEmpty[p]) {
+				ok = false;
+				break;
+			}
+		}
+		if (ok) {
+			if (matchStartPos !== -1) {
+				// Ambiguous (matches multiple places) — let caller report ambiguity
+				return null;
+			}
+			matchStartPos = i;
+		}
+	}
+
+	if (matchStartPos === -1) {
+		return null;
+	}
+
+	const startLine = fileNonEmpty[matchStartPos].lineIdx;
+	const endLine = fileNonEmpty[matchStartPos + patternNonEmpty.length - 1].lineIdx;
+	const endsWithNewline = needle.endsWith('\n');
+
+	return {
+		slice: sliceFromLines(
+			haystack,
+			offsets,
+			lines,
+			startLine,
+			endLine - startLine + 1,
+			endsWithNewline,
+		),
+		removedTrailingFinalEmptyLine: false,
+	};
 }
 
 /* -------------------------------------------------------------------------- */
@@ -461,4 +588,62 @@ export function extractEditSnippet(
 		totalLines,
 		content: snippetLines.join('\n'),
 	};
+}
+
+/**
+ * Finds the region in fileContent that best matches oldString line-by-line
+ * so error messages can show the actual on-disk text around the intended target.
+ */
+export function findClosestMatchHint(
+	fileContent: string,
+	oldString: string,
+): string | null {
+	if (!fileContent || !oldString) {
+		return null;
+	}
+	const fileLines = fileContent.split('\n');
+	const targetLines = oldString
+		.split('\n')
+		.map(l => normalizeBasicCharacters(l).trim())
+		.filter(l => l.length > 0);
+
+	if (targetLines.length === 0 || fileLines.length === 0) {
+		return null;
+	}
+
+	let bestStart = -1;
+	let bestScore = 0;
+	const windowLen = Math.min(fileLines.length, Math.max(targetLines.length, 3));
+
+	for (let i = 0; i < fileLines.length; i++) {
+		let score = 0;
+		const end = Math.min(fileLines.length, i + windowLen + 2);
+		for (let t = 0; t < targetLines.length; t++) {
+			const needle = targetLines[t];
+			for (let j = i; j < end; j++) {
+				const hay = normalizeBasicCharacters(fileLines[j]).trim();
+				if (!hay) { continue; }
+				if (hay === needle) {
+					score += 3;
+					break;
+				} else if (hay.length >= 6 && needle.length >= 6 && (hay.includes(needle) || needle.includes(hay))) {
+					score += 1;
+					break;
+				}
+			}
+		}
+		if (score > bestScore) {
+			bestScore = score;
+			bestStart = i;
+		}
+	}
+
+	if (bestStart === -1 || bestScore === 0) {
+		return null;
+	}
+
+	const start = Math.max(0, bestStart - 2);
+	const end = Math.min(fileLines.length, bestStart + targetLines.length + 3);
+	const excerpt = fileLines.slice(start, end).join('\n');
+	return `Closest matching lines in file (lines ${start + 1}-${end}):\n\`\`\`\n${excerpt}\n\`\`\``;
 }

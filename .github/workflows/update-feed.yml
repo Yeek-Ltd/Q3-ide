@@ -76,7 +76,7 @@ jobs:
           {
             "url": "https://github.com/$REPO/releases/latest/download/Q3IDESetup.exe",
             "name": "$NEW_VERSION",
-            "version": "$NEW_VERSION",
+            "version": "$NEW_COMMIT",
             "productVersion": "$NEW_VERSION",
             "hash": "",
             "sha256hash": "$SHA256",
@@ -91,7 +91,7 @@ jobs:
           {
             "url": "https://github.com/$REPO/releases/latest/download/Q3IDESetup.exe",
             "name": "$NEW_VERSION",
-            "version": "$NEW_VERSION",
+            "version": "$NEW_COMMIT",
             "productVersion": "$NEW_VERSION",
             "hash": "",
             "sha256hash": "$SHA256",

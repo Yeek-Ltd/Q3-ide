@@ -47,37 +47,51 @@ class Q3DiffContentWidget implements IDisposable {
 
 	constructor(
 		private readonly _editor: ICodeEditor,
-		private readonly _onApprove: () => void,
-		private readonly _onDeny: () => void,
+		private readonly _onApprove: (() => void) | null,
+		private readonly _onDeny: (() => void) | null,
+		private readonly _onDismiss: () => void,
 		private readonly _filePath: string,
 	) {
 		this._domNode = document.createElement('div');
 		this._domNode.className = 'q3-inline-diff-widget';
 
+		const baseName = this._filePath.split(/[\\/]/).pop() || this._filePath;
 		const label = document.createElement('span');
 		label.className = 'q3-inline-diff-widget-label';
-		label.textContent = `Pending edit: ${this._filePath.split('/').pop() || this._filePath}`;
+		label.textContent = this._onApprove ? `Pending edit: ${baseName}` : `Edited: ${baseName}`;
 		this._domNode.appendChild(label);
 
-		const approveBtn = document.createElement('button');
-		approveBtn.className = 'q3-inline-diff-approve-btn';
-		approveBtn.textContent = '✓ Accept';
-		approveBtn.addEventListener('click', (e) => {
-			e.preventDefault();
-			e.stopPropagation();
-			this._onApprove();
-		});
-		this._domNode.appendChild(approveBtn);
+		if (this._onApprove && this._onDeny) {
+			const approveBtn = document.createElement('button');
+			approveBtn.className = 'q3-inline-diff-approve-btn';
+			approveBtn.textContent = '✓ Accept';
+			approveBtn.addEventListener('click', (e) => {
+				e.preventDefault();
+				e.stopPropagation();
+				this._onApprove?.();
+			});
+			this._domNode.appendChild(approveBtn);
 
-		const denyBtn = document.createElement('button');
-		denyBtn.className = 'q3-inline-diff-deny-btn';
-		denyBtn.textContent = '✕ Reject';
-		denyBtn.addEventListener('click', (e) => {
-			e.preventDefault();
-			e.stopPropagation();
-			this._onDeny();
-		});
-		this._domNode.appendChild(denyBtn);
+			const denyBtn = document.createElement('button');
+			denyBtn.className = 'q3-inline-diff-deny-btn';
+			denyBtn.textContent = '✕ Reject';
+			denyBtn.addEventListener('click', (e) => {
+				e.preventDefault();
+				e.stopPropagation();
+				this._onDeny?.();
+			});
+			this._domNode.appendChild(denyBtn);
+		} else {
+			const dismissBtn = document.createElement('button');
+			dismissBtn.className = 'q3-inline-diff-approve-btn';
+			dismissBtn.textContent = '✕ Dismiss';
+			dismissBtn.addEventListener('click', (e) => {
+				e.preventDefault();
+				e.stopPropagation();
+				this._onDismiss();
+			});
+			this._domNode.appendChild(dismissBtn);
+		}
 	}
 
 	getId(): string {
@@ -139,53 +153,78 @@ export class Q3InlineDiffController extends Disposable {
 		if (this._activeDiffs.has(key)) {
 			this.clearDiff(key);
 		}
+		// Also clear any prior diff widget attached to the same editor instance
+		for (const [existingKey, existingDiff] of [...this._activeDiffs.entries()]) {
+			if (existingDiff.editor === editor) {
+				this.clearDiff(existingKey);
+			}
+		}
 
 		const store = new DisposableStore();
 		const model = editor.getModel();
 		if (!model) { return; }
 
-		const oldLines = edit.oldText.split('\n');
-		const newLines = edit.newText.split('\n');
+		const oldLines = edit.oldText.replace(/\r\n/g, '\n').split('\n');
+		const newLines = edit.newText.replace(/\r\n/g, '\n').split('\n');
 
 		const decorations: IModelDeltaDecoration[] = [];
 
-		let modelLine = 1;
-		let oldIdx = 0;
-		let newIdx = 0;
+		let prefix = 0;
+		while (prefix < oldLines.length && prefix < newLines.length && oldLines[prefix] === newLines[prefix]) {
+			prefix++;
+		}
+		let oldEnd = oldLines.length;
+		let newEnd = newLines.length;
+		while (oldEnd > prefix && newEnd > prefix && oldLines[oldEnd - 1] === newLines[newEnd - 1]) {
+			oldEnd--;
+			newEnd--;
+		}
+
+		const m = oldEnd - prefix;
+		const n = newEnd - prefix;
 		let firstChangedLine = -1;
+		const maxLine = model.getLineCount();
 
-		while (oldIdx < oldLines.length || newIdx < newLines.length) {
-			if (oldIdx < oldLines.length && newIdx < newLines.length && oldLines[oldIdx] === newLines[newIdx]) {
-				oldIdx++;
-				newIdx++;
-				modelLine++;
-				continue;
-			}
-
+		const pushDecoration = (lineNumber: number, options: ModelDecorationOptions) => {
+			const clamped = Math.min(Math.max(1, lineNumber), maxLine);
 			if (firstChangedLine < 0) {
-				firstChangedLine = modelLine;
+				firstChangedLine = clamped;
+			}
+			decorations.push({
+				range: new Range(clamped, 1, clamped, 1),
+				options,
+			});
+		};
+
+		if (m * n <= 250000) {
+			const dp: Int32Array[] = Array.from({ length: m + 1 }, () => new Int32Array(n + 1));
+			for (let i = m - 1; i >= 0; i--) {
+				for (let j = n - 1; j >= 0; j--) {
+					if (oldLines[prefix + i] === newLines[prefix + j]) {
+						dp[i][j] = dp[i + 1][j + 1] + 1;
+					} else {
+						dp[i][j] = dp[i + 1][j] >= dp[i][j + 1] ? dp[i + 1][j] : dp[i][j + 1];
+					}
+				}
 			}
 
-			if (oldIdx < oldLines.length && (newIdx >= newLines.length || oldLines[oldIdx] !== newLines[newIdx])) {
-				const lineCount = this._countConsecutiveDifferent(oldLines, oldIdx, newLines, newIdx, 'old');
-				for (let i = 0; i < lineCount; i++) {
-					decorations.push({
-						range: new Range(modelLine, 1, modelLine, 1),
-						options: removedLineDecoration,
-					});
-					oldIdx++;
-					// Don't increment modelLine for removed lines - they don't exist in the new model
+			let i = 0;
+			let j = 0;
+			while (i < m || j < n) {
+				if (i < m && j < n && oldLines[prefix + i] === newLines[prefix + j]) {
+					i++;
+					j++;
+				} else if (i < m && (j >= n || dp[i + 1][j] >= dp[i][j + 1])) {
+					pushDecoration(prefix + j + 1, removedLineDecoration);
+					i++;
+				} else {
+					pushDecoration(prefix + j + 1, addedLineDecoration);
+					j++;
 				}
-			} else if (newIdx < newLines.length) {
-				const lineCount = this._countConsecutiveDifferent(oldLines, oldIdx, newLines, newIdx, 'new');
-				for (let i = 0; i < lineCount; i++) {
-					decorations.push({
-						range: new Range(modelLine, 1, modelLine, 1),
-						options: addedLineDecoration,
-					});
-					newIdx++;
-					modelLine++;
-				}
+			}
+		} else {
+			for (let j = 0; j < n; j++) {
+				pushDecoration(prefix + j + 1, addedLineDecoration);
 			}
 		}
 
@@ -197,8 +236,9 @@ export class Q3InlineDiffController extends Disposable {
 
 		const widget = new Q3DiffContentWidget(
 			editor,
-			() => this._handleApprove(key),
-			() => this._handleDeny(key),
+			this._onApprove ? () => this._handleApprove(key) : null,
+			this._onDeny ? () => this._handleDeny(key) : null,
+			() => this.clearDiff(key),
 			edit.filePath,
 		);
 		widget.setPosition(firstChangedLine);
@@ -215,26 +255,6 @@ export class Q3InlineDiffController extends Disposable {
 		});
 
 		editor.revealLineInCenter(firstChangedLine);
-	}
-
-	private _countConsecutiveDifferent(oldLines: string[], oldIdx: number, newLines: string[], newIdx: number, side: 'old' | 'new'): number {
-		let count = 0;
-		if (side === 'old') {
-			while (oldIdx + count < oldLines.length) {
-				if (newIdx < newLines.length && oldLines[oldIdx + count] === newLines[newIdx]) {
-					break;
-				}
-				count++;
-			}
-		} else {
-			while (newIdx + count < newLines.length) {
-				if (oldIdx < oldLines.length && newLines[newIdx + count] === oldLines[oldIdx]) {
-					break;
-				}
-				count++;
-			}
-		}
-		return Math.max(count, 1);
 	}
 
 	private _handleApprove(key: string): void {

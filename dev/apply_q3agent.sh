@@ -54,22 +54,30 @@ fi # end PATCHES_ONLY guard
 # If q3agent.patch exists, use git apply (fast path)
 # Falls back to sed commands if patch is missing or fails
 PATCH_FILE="${SCRIPT_DIR}/q3agent.patch"
+PATCH_APPLIED=0
 if [[ "${PATCHES_ONLY}" != "1" && -f "${PATCH_FILE}" ]]; then
   echo "[q3agent] Applying q3agent.patch via git apply..."
   cd "${VSCODE_DIR}"
   if git apply --check "${PATCH_FILE}" 2>/dev/null; then
     git apply "${PATCH_FILE}"
     echo "[q3agent] Patch applied successfully."
-    echo "[q3agent] Done."
-    cd ..
-    exit 0
+    PATCH_APPLIED=1
   else
     echo "[q3agent] WARNING: q3agent.patch does not apply cleanly, falling back to sed patches..."
-    cd ..
   fi
+  cd ..
+fi
+
+# Ensure workbench.desktop.main.ts also registers q3Agent (not covered by q3agent.patch)
+DESKTOP_MAIN_FILE="${VSCODE_DIR}/src/vs/workbench/workbench.desktop.main.ts"
+if [[ -f "${DESKTOP_MAIN_FILE}" ]] && ! grep -q "q3Agent" "${DESKTOP_MAIN_FILE}"; then
+  echo "[q3agent] Patching workbench.desktop.main.ts..."
+  printf "\n// Q3 Agent\nimport './contrib/q3Agent/browser/q3Agent.contribution.js';\n" >> "${DESKTOP_MAIN_FILE}"
+  echo "[q3agent] workbench.desktop.main.ts patched."
 fi
 
 # --- sed patch fallback (also used by generate_patch.sh with PATCHES_ONLY=1) ---
+if [[ "${PATCH_APPLIED}" != "1" ]]; then
 
 # Patch workbench.common.main.ts to register the contrib module
 MAIN_FILE="${VSCODE_DIR}/src/vs/workbench/workbench.common.main.ts"
@@ -388,6 +396,8 @@ else:
 " "${POSTINSTALL_FILE}"
   fi
 fi
+
+fi # end PATCH_APPLIED sed fallback
 
 # Build native modules (skipped by npm install --ignore-scripts)
 echo "[q3agent] Building native modules..."

@@ -71,9 +71,24 @@ export class Q3LanguageModelProvider extends Disposable implements ILanguageMode
 
 	async sendChatRequest(modelId: string, messages: IChatMessage[], from: ExtensionIdentifier | undefined, options: ILanguageModelChatRequestOptions, token: CancellationToken): Promise<ILanguageModelChatResponse> {
 		const q3Messages = this._convertMessages(messages);
-		const tools: IQ3ToolDefinition[] = [];
-		const temperature = this._configService.getValue<number>('q3.agent.temperature') ?? 0.2;
-		const maxTokens = this._configService.getValue<number>('q3.agent.maxTokens') ?? 2048;
+		const tools: IQ3ToolDefinition[] = Array.isArray(options?.tools)
+			? options.tools
+				.filter((t: any) => t && typeof t.name === 'string')
+				.map((t: any): IQ3ToolDefinition => ({
+					type: 'function',
+					function: {
+						name: t.name,
+						description: typeof t.description === 'string' ? t.description : '',
+						parameters: {
+							type: t.inputSchema?.type || 'object',
+							properties: t.inputSchema?.properties || {},
+							required: Array.isArray(t.inputSchema?.required) ? t.inputSchema.required : [],
+						},
+					},
+				}))
+			: [];
+		const temperature = this._configService.getValue<number>('q3.agent.temperature') ?? 0.1;
+		const maxTokens = this._configService.getValue<number>('q3.agent.maxTokens') ?? 16384;
 
 		const tokenQueue: IChatResponsePart[] = [];
 		let tokenQueueDone = false;

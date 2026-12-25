@@ -44,21 +44,21 @@ setpath "product" "introductoryVideosUrl" "https://go.microsoft.com/fwlink/?link
 setpath "product" "keyboardShortcutsUrlLinux" "https://go.microsoft.com/fwlink/?linkid=832144"
 setpath "product" "keyboardShortcutsUrlMac" "https://go.microsoft.com/fwlink/?linkid=832143"
 setpath "product" "keyboardShortcutsUrlWin" "https://go.microsoft.com/fwlink/?linkid=832145"
-setpath "product" "licenseUrl" "https://github.com/yeekcay/Q3-ide/blob/main/LICENSE"
+setpath "product" "licenseUrl" "https://github.com/Yeek-Ltd/Q3-ide/blob/main/LICENSE"
 setpath_json "product" "linkProtectionTrustedDomains" '["https://open-vsx.org"]'
 setpath "product" "releaseNotesUrl" "https://go.microsoft.com/fwlink/?LinkID=533483#vscode"
-setpath "product" "reportIssueUrl" "https://github.com/yeekcay/Q3-ide/issues/new"
+setpath "product" "reportIssueUrl" "https://github.com/Yeek-Ltd/Q3-ide/issues/new"
 setpath "product" "requestFeatureUrl" "https://go.microsoft.com/fwlink/?LinkID=533482"
 setpath "product" "tipsAndTricksUrl" "https://go.microsoft.com/fwlink/?linkid=852118"
 setpath "product" "twitterUrl" "https://go.microsoft.com/fwlink/?LinkID=533687"
 
 if [[ "${DISABLE_UPDATE}" != "yes" ]]; then
-  setpath "product" "updateUrl" "https://raw.githubusercontent.com/yeekcay/Q3-ide/refs/heads/main"
+  setpath "product" "updateUrl" "https://yeek-ltd.github.io/Q3-ide"
 
   if [[ "${VSCODE_QUALITY}" == "insider" ]]; then
-    setpath "product" "downloadUrl" "https://github.com/yeekcay/Q3-ide/releases"
+    setpath "product" "downloadUrl" "https://github.com/Yeek-Ltd/Q3-ide/releases"
   else
-    setpath "product" "downloadUrl" "https://github.com/yeekcay/Q3-ide/releases"
+    setpath "product" "downloadUrl" "https://github.com/Yeek-Ltd/Q3-ide/releases/latest"
   fi
 
   # if [[ "${OS_NAME}" == "windows" ]]; then

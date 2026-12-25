@@ -3,20 +3,20 @@
  *  Licensed under the MIT License.
  *--------------------------------------------------------------------------------------------*/
 
-import { Disposable, IDisposable } from '../../../../base/common/lifecycle.js';
+import { Disposable, DisposableStore, IDisposable } from '../../../../base/common/lifecycle.js';
 import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { MarkdownString } from '../../../../base/common/htmlContent.js';
+import { autorun } from '../../../../base/common/observable.js';
+import { URI } from '../../../../base/common/uri.js';
+import { isCodeEditor } from '../../../../editor/browser/editorBrowser.js';
 import { IChatAgentImplementation, IChatAgentRequest, IChatAgentResult, IChatAgentHistoryEntry } from '../../chat/common/participants/chatAgents.js';
-import { IChatProgress, IChatMarkdownContent, IChatUsage, IChatProgressMessage } from '../../chat/common/chatService/chatService.js';
+import { IChatProgress, IChatMarkdownContent, IChatUsage, IChatProgressMessage, IChatToolInvocation } from '../../chat/common/chatService/chatService.js';
 import { ChatToolInvocation } from '../../chat/common/model/chatProgressTypes/chatToolInvocation.js';
 import { ToolDataSource, IToolData } from '../../chat/common/tools/languageModelToolsService.js';
 import { IEditorService } from '../../../services/editor/common/editorService.js';
 import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
 import { IQ3AgentService, IQ3AgentRequest, IQ3AgentResponseChunk } from '../../../services/q3Agent/common/q3Agent.js';
-import { ICodeEditorService } from '../../../../editor/browser/services/codeEditorService.js';
-import { URI } from '../../../../base/common/uri.js';
-import { joinPath } from '../../../../base/common/resources.js';
-import { Q3InlineDiffController, IQ3PendingEdit } from './q3InlineDiffController.js';
+import { Q3InlineDiffController } from './q3InlineDiffController.js';
 
 const Q3_TOOL_DATA: Record<string, IToolData> = {
 	read_file: {
@@ -93,20 +93,15 @@ const Q3_TOOL_DATA: Record<string, IToolData> = {
 
 export class Q3ChatAgent extends Disposable implements IChatAgentImplementation {
 
-	private _inlineDiffController: Q3InlineDiffController;
+	private readonly _inlineDiffController: Q3InlineDiffController;
 
 	constructor(
 		@IQ3AgentService private readonly _agentService: IQ3AgentService,
 		@IEditorService private readonly _editorService: IEditorService,
 		@IWorkspaceContextService private readonly _workspaceService: IWorkspaceContextService,
-		@ICodeEditorService private readonly _codeEditorService: ICodeEditorService,
 	) {
 		super();
 		this._inlineDiffController = this._register(new Q3InlineDiffController());
-		this._inlineDiffController.setApprovalCallbacks(
-			(toolCallId: string) => this._agentService.resolveApproval(toolCallId, true),
-			(toolCallId: string) => this._agentService.resolveApproval(toolCallId, false),
-		);
 	}
 
 	async invoke(
@@ -115,21 +110,40 @@ export class Q3ChatAgent extends Disposable implements IChatAgentImplementation 
 		history: IChatAgentHistoryEntry[],
 		token: CancellationToken
 	): Promise<IChatAgentResult> {
+		if (history.length === 0) {
+			this._agentService.clearHistory();
+		}
+
 		const q3Request = this._buildRequest(request);
 
 		const chunkQueue: IQ3AgentResponseChunk[] = [];
+		const activeToolInvocations = new Map<string, ChatToolInvocation>();
+		const approvalWatchers = new DisposableStore();
+		const activityState: { invocation?: ChatToolInvocation; steps: number; lastLabel: string } = { steps: 0, lastLabel: '' };
+		let lastToolCallId: string | undefined;
+		let wakeResolve: (() => void) | undefined;
 		let done = false;
 		let error: string | undefined;
 		let usage: { promptTokens: number; completionTokens: number; totalTokens: number } | undefined;
 
+		const wake = () => {
+			if (wakeResolve) {
+				const fn = wakeResolve;
+				wakeResolve = undefined;
+				fn();
+			}
+		};
+
 		const chunkHandler = (chunk: IQ3AgentResponseChunk) => {
 			chunkQueue.push(chunk);
+			wake();
 		};
 
 		const chunkDisposable: IDisposable = this._agentService.onDidResponseChunk(chunkHandler);
 
 		const tokenListener = token.onCancellationRequested(() => {
 			this._agentService.cancel();
+			wake();
 		});
 
 		try {
@@ -155,6 +169,7 @@ export class Q3ChatAgent extends Disposable implements IChatAgentImplementation 
 
 					if (chunk.type === 'token') {
 						if (chunk.content) {
+							this._finishActivityInvocation(activityState);
 							accumulatedText += chunk.content;
 							flushText();
 						}
@@ -162,7 +177,7 @@ export class Q3ChatAgent extends Disposable implements IChatAgentImplementation 
 						flushText();
 						accumulatedText = '';
 						lastFlushedLen = 0;
-						this._processChunk(chunk, progress, request);
+						lastToolCallId = this._processChunk(chunk, progress, activeToolInvocations, approvalWatchers, activityState, lastToolCallId);
 					}
 
 					if (chunk.type === 'done') {
@@ -175,13 +190,23 @@ export class Q3ChatAgent extends Disposable implements IChatAgentImplementation 
 						error = chunk.error;
 					}
 				} else {
-					await new Promise(resolve => setTimeout(resolve, 10));
+					await new Promise<void>(resolve => { wakeResolve = resolve; });
 				}
 			}
 
 			flushText();
 			await sendPromise;
 		} finally {
+			approvalWatchers.dispose();
+			this._finishActivityInvocation(activityState);
+			// Complete any remaining tool invocations so none stay spinning
+			for (const invocation of activeToolInvocations.values()) {
+				const st = invocation.state.get().type;
+				if (st !== IChatToolInvocation.StateKind.Cancelled && st !== IChatToolInvocation.StateKind.Completed) {
+					invocation.didExecuteTool(undefined);
+				}
+			}
+			activeToolInvocations.clear();
 			tokenListener.dispose();
 			chunkDisposable.dispose();
 		}
@@ -240,7 +265,85 @@ export class Q3ChatAgent extends Disposable implements IChatAgentImplementation 
 		return { prompt: request.message, context };
 	}
 
-	private _processChunk(chunk: IQ3AgentResponseChunk, progress: (parts: IChatProgress[]) => void, request: IChatAgentRequest): void {
+	private _finishActivityInvocation(activityState: { invocation?: ChatToolInvocation; steps: number; lastLabel: string }): void {
+		if (activityState.invocation) {
+			const label = activityState.steps === 1
+				? activityState.lastLabel
+				: `Completed ${activityState.steps} workspace checks`;
+			activityState.invocation.didExecuteTool({
+				content: [],
+				toolResultMessage: label,
+			});
+			activityState.invocation = undefined;
+			activityState.steps = 0;
+			activityState.lastLabel = '';
+		}
+	}
+
+	private _formatActivityLabel(toolName: string, params: any): string {
+		const path = typeof params?.path === 'string' ? params.path : '';
+		switch (toolName) {
+			case 'read_file': return path ? `Reading ${path}` : 'Reading file';
+			case 'list_dir': return path ? `Listing ${path}` : 'Listing directory';
+			case 'grep_search': return typeof params?.pattern === 'string' ? `Searching for "${params.pattern}"` : 'Searching workspace';
+			case 'git_status': return 'Checking git status';
+			case 'read_diagnostics': return 'Checking diagnostics';
+			case 'run_command': return typeof params?.command === 'string' ? `Running \`${params.command.slice(0, 60)}\`` : 'Running command';
+			case 'apply_edit':
+			case 'batch_edit': return path ? `Editing ${path}` : 'Editing file';
+			case 'write_file': return path ? `Writing ${path}` : 'Writing file';
+			case 'git_commit': return 'Committing changes';
+			default: return `Running ${toolName}`;
+		}
+	}
+
+	private _updateActivityLine(
+		activityState: { invocation?: ChatToolInvocation; steps: number; lastLabel: string },
+		progress: (parts: IChatProgress[]) => void,
+		label: string,
+	): void {
+		activityState.steps++;
+		activityState.lastLabel = label;
+		if (!activityState.invocation) {
+			const activityData: IToolData = {
+				id: 'q3_activity',
+				source: ToolDataSource.Internal,
+				displayName: 'Q3 Agent',
+				modelDescription: 'Agent activity',
+				canBeReferencedInPrompt: false,
+			};
+			activityState.invocation = new ChatToolInvocation(
+				{ invocationMessage: label },
+				activityData,
+				`q3_activity_${Date.now()}`,
+				undefined,
+				undefined,
+			);
+			progress([activityState.invocation]);
+		} else {
+			activityState.invocation.acceptProgress({ message: label });
+		}
+	}
+
+	private _resolveWorkspaceUri(filePath: string): URI {
+		if (/^[a-zA-Z]:[\\\/]/.test(filePath) || filePath.startsWith('/')) {
+			return URI.file(filePath);
+		}
+		const workspace = this._workspaceService.getWorkspace();
+		if (workspace.folders.length > 0) {
+			return URI.joinPath(workspace.folders[0].uri, filePath);
+		}
+		return URI.file(filePath);
+	}
+
+	private _processChunk(
+		chunk: IQ3AgentResponseChunk,
+		progress: (parts: IChatProgress[]) => void,
+		activeToolInvocations: Map<string, ChatToolInvocation>,
+		approvalWatchers: DisposableStore,
+		activityState: { invocation?: ChatToolInvocation; steps: number; lastLabel: string },
+		lastToolCallId: string | undefined,
+	): string | undefined {
 		switch (chunk.type) {
 			case 'step': {
 				if (chunk.content) {
@@ -249,9 +352,10 @@ export class Q3ChatAgent extends Disposable implements IChatAgentImplementation 
 						content: new MarkdownString(chunk.content),
 					} as IChatProgressMessage]);
 				}
-				break;
+				return lastToolCallId;
 			}
-			case 'tool_call': {
+			case 'tool_approval': {
+				this._finishActivityInvocation(activityState);
 				const toolName = chunk.toolName || 'unknown';
 				const toolData = Q3_TOOL_DATA[toolName] ?? {
 					id: `q3_${toolName}`,
@@ -261,74 +365,165 @@ export class Q3ChatAgent extends Disposable implements IChatAgentImplementation 
 					canBeReferencedInPrompt: false,
 				};
 
-				let parameters: unknown = {};
+				let parameters: any = {};
 				try { parameters = JSON.parse(chunk.toolArgs || '{}'); } catch {}
 
+				const callId = chunk.toolCallId || `${toolName}-${Date.now()}`;
+				const detail = this._formatApprovalMessage(toolName, parameters);
 				const invocation = new ChatToolInvocation(
-					{ invocationMessage: `Calling ${toolName}` },
+					{
+						invocationMessage: this._formatActivityLabel(toolName, parameters),
+						pastTenseMessage: this._formatActivityLabel(toolName, parameters),
+						confirmationMessages: {
+							title: `Allow ${toolData.displayName}?`,
+							message: new MarkdownString(detail),
+						},
+					},
 					toolData,
-					chunk.toolCallId || `${toolName}-${Date.now()}`,
+					callId,
 					undefined,
 					parameters,
 				);
 
+				activeToolInvocations.set(callId, invocation);
 				progress([invocation]);
-				break;
+
+				// Watch for the user clicking Allow or Cancel in the native Chat confirmation UI
+				let resolved = false;
+				const watcher = autorun(reader => {
+					const state = invocation.state.read(reader);
+					if (!resolved && state.type !== IChatToolInvocation.StateKind.WaitingForConfirmation) {
+						resolved = true;
+						const approved = state.type === IChatToolInvocation.StateKind.Executing;
+						this._agentService.resolveApproval(callId, approved);
+						watcher.dispose();
+					}
+				});
+				approvalWatchers.add(watcher);
+				return callId;
+			}
+			case 'tool_call': {
+				const toolName = chunk.toolName || 'unknown';
+				const callId = chunk.toolCallId || `${toolName}-${Date.now()}`;
+
+				// Reuse the invocation already created during tool_approval if present
+				if (activeToolInvocations.has(callId)) {
+					return callId;
+				}
+
+				let parameters: any = {};
+				try { parameters = JSON.parse(chunk.toolArgs || '{}'); } catch {}
+				const label = this._formatActivityLabel(toolName, parameters);
+
+				// Keep a single updating status line for all non-approval tool calls
+				this._updateActivityLine(activityState, progress, label);
+				return callId;
 			}
 			case 'tool_result': {
-				break;
-			}
-			case 'tool_approval': {
-				const toolName = chunk.toolName || 'unknown';
-				progress([{
-					kind: 'progressMessage',
-					content: new MarkdownString(`Approving ${toolName}...`),
-				} as IChatProgressMessage]);
-				break;
+				const callId = chunk.toolCallId || lastToolCallId;
+				if (callId) {
+					const invocation = activeToolInvocations.get(callId);
+					if (invocation) {
+						if (invocation.state.get().type !== IChatToolInvocation.StateKind.Cancelled) {
+							invocation.didExecuteTool({
+								content: [{ kind: 'text', value: chunk.toolResult || '' }],
+							});
+						}
+						activeToolInvocations.delete(callId);
+					}
+				}
+				return undefined;
 			}
 			case 'file_diff': {
-				if (chunk.filePath && chunk.oldText !== undefined && chunk.newText !== undefined) {
-					this._showInlineDiffInEditor(chunk.filePath, chunk.oldText, chunk.newText, chunk.toolCallId || '');
+				const fileName = chunk.filePath || 'unknown';
+				const changedLines = (chunk.diffLines || []).filter(l => l.type !== 'context');
+				const addCount = changedLines.filter(l => l.type === 'add').length;
+				const delCount = changedLines.filter(l => l.type === 'del').length;
+				const fileUri = this._resolveWorkspaceUri(fileName);
+				const fileLink = `[Open \`${fileName}\` in editor](${fileUri.toString()})`;
+
+				// Render inside VS Code's native bordered code-block container with diff syntax highlighting
+				const parts: string[] = [
+					`**Edited** \`${fileName}\` <span style="color:var(--vscode-gitDecoration-addedResourceForeground);">+${addCount}</span> <span style="color:var(--vscode-gitDecoration-deletedResourceForeground);">-${delCount}</span>`,
+				];
+
+				if (changedLines.length > 0) {
+					const maxPreview = 14;
+					const diffBody = changedLines
+						.slice(0, maxPreview)
+						.map(l => (l.type === 'add' ? '+ ' : '- ') + l.text)
+						.join('\n');
+					parts.push('```diff\n' + diffBody + '\n```');
+					if (changedLines.length > maxPreview) {
+						parts.push(`*+${changedLines.length - maxPreview} more changed lines* — ${fileLink}`);
+					} else {
+						parts.push(fileLink);
+					}
+				} else {
+					parts.push(fileLink);
 				}
-				break;
+
+				const md = new MarkdownString(parts.join('\n\n'), { supportHtml: true });
+				md.isTrusted = true;
+				progress([{
+					kind: 'markdownContent',
+					content: md,
+				} as IChatMarkdownContent]);
+
+				// Open the edited file in the code editor and highlight changed lines
+				if (chunk.filePath && chunk.oldText !== undefined && chunk.newText !== undefined) {
+					void this._showDiffInEditor(chunk.filePath, chunk.oldText, chunk.newText, chunk.toolCallId || '');
+				}
+				return lastToolCallId;
 			}
 			case 'status': {
 				if (chunk.content) {
-					progress([{
-						kind: 'progressMessage',
-						content: new MarkdownString(chunk.content),
-					} as IChatProgressMessage]);
+					if (chunk.content.startsWith('Generating ')) {
+						this._updateActivityLine(activityState, progress, chunk.content);
+					} else {
+						progress([{
+							kind: 'progressMessage',
+							content: new MarkdownString(chunk.content),
+						} as IChatProgressMessage]);
+					}
 				}
-				break;
+				return lastToolCallId;
 			}
 			case 'done':
 			case 'error':
-				break;
+			default:
+				return lastToolCallId;
 		}
 	}
-	private async _showInlineDiffInEditor(filePath: string, oldText: string, newText: string, toolCallId: string): Promise<void> {
-		if (!filePath) { return; }
+
+	private async _showDiffInEditor(filePath: string, oldText: string, newText: string, toolCallId: string): Promise<void> {
 		try {
-			let uri: URI;
-			if (filePath.startsWith('/') || filePath.startsWith('\\') ||
-				(/^[A-Za-z]:[\\/]/.test(filePath))) {
-				uri = URI.file(filePath);
-			} else {
-				const workspace = this._workspaceService.getWorkspace();
-				const root = workspace.folders[0]?.uri;
-				if (!root) { return; }
-				uri = joinPath(root, filePath);
+			const uri = this._resolveWorkspaceUri(filePath);
+			await this._editorService.openEditor({ resource: uri, options: { preserveFocus: true } });
+			const control = this._editorService.activeTextEditorControl;
+			if (isCodeEditor(control)) {
+				this._inlineDiffController.showDiff(control, {
+					filePath,
+					oldText,
+					newText,
+					toolCallId,
+				});
 			}
-
-			await this._editorService.openEditor({ resource: uri });
-
-			const codeEditor = this._codeEditorService.getActiveCodeEditor();
-			if (!codeEditor) { return; }
-
-			const edit: IQ3PendingEdit = { filePath, oldText, newText, toolCallId };
-			this._inlineDiffController.showDiff(codeEditor, edit);
-		} catch (e) {
-			console.warn('[Q3Agent] Failed to show inline diff in editor:', e);
+		} catch {
+			// Best-effort editor highlight
 		}
+	}
+
+	private _formatApprovalMessage(toolName: string, params: any): string {
+		if (toolName === 'run_command' && typeof params?.command === 'string') {
+			return 'Run command:\n```\n' + params.command + '\n```';
+		}
+		if (toolName === 'git_commit' && typeof params?.message === 'string') {
+			return `Stage all changes and commit with message: \`${params.message}\``;
+		}
+		if ((toolName === 'apply_edit' || toolName === 'batch_edit' || toolName === 'write_file') && typeof params?.path === 'string') {
+			return `Modify file \`${params.path}\` using \`${toolName}\``;
+		}
+		return `Execute tool \`${toolName}\``;
 	}
 }

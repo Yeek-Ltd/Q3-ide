@@ -33,6 +33,7 @@
 	"reportIssueUrl": "https://github.com/Yeek-Ltd/Q3-ide/issues/new",
 	"nodejsRepository": "https://nodejs.org",
 	"urlProtocol": "q3ide",
+	"quality": "stable",
 	"downloadUrl": "https://github.com/Yeek-Ltd/Q3-ide/releases/latest",
 	"updateUrl": "https://yeek-ltd.github.io/Q3-ide",
 	"agentsTelemetryAppName": "agents",
