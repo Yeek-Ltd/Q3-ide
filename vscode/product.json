@@ -25,6 +25,14 @@
 	"win32ShellNameShort": "Q&3 IDE",
 	"win32TunnelServiceMutex": "q3ide-tunnelservice",
 	"win32TunnelMutex": "q3ide-tunnel",
+	"win32ContextMenu": {
+		"x64": {
+			"clsid": "D910D5E6-B277-4F4A-BDC5-759A34EEE25D"
+		},
+		"arm64": {
+			"clsid": "4852FC55-4A84-4EA1-9C86-D53BE3DF83C0"
+		}
+	},
 	"darwinBundleIdentifier": "com.q3ide",
 	"darwinProfileUUID": "47827DD9-4734-49A0-AF80-7E19B11495CC",
 	"darwinProfilePayloadUUID": "CF808BE7-53F3-46C6-A7E2-7EDB98A5E959",
