@@ -823,16 +823,30 @@ export class Q3AgentService extends Disposable implements IQ3AgentService {
 	 * model and saves so the buffer and disk stay in sync (and undo works).
 	 */
 	private async _writeFileText(uri: URI, text: string): Promise<void> {
-		const model = this._textFileService.files.get(uri);
-		if (model?.isResolved() && model.textEditorModel) {
-			model.textEditorModel.setValue(text);
-			const saved = await model.save();
-			if (!saved) {
-				throw new Error('Failed to save the file after applying the edit.');
+		const retryDelays = [300, 600, 1200];
+		for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+			try {
+				const model = this._textFileService.files.get(uri);
+				if (model?.isResolved() && model.textEditorModel) {
+					model.textEditorModel.setValue(text);
+					const saved = await model.save();
+					if (!saved) {
+						throw new Error('Failed to save the file after applying the edit.');
+					}
+					return;
+				}
+				await this._fileService.writeFile(uri, VSBuffer.fromString(text));
+				return;
+			} catch (err: any) {
+				const msg = String(err?.message || err);
+				const isTransientLock = /EBUSY|EPERM|resource busy|locked/i.test(msg);
+				if (isTransientLock && attempt < retryDelays.length) {
+					await new Promise<void>(r => setTimeout(r, retryDelays[attempt]));
+					continue;
+				}
+				throw err;
 			}
-			return;
 		}
-		await this._fileService.writeFile(uri, VSBuffer.fromString(text));
 	}
 
 	private _cacheKey(path: string, range?: string): string {
@@ -1279,7 +1293,7 @@ export class Q3AgentService extends Disposable implements IQ3AgentService {
 				const wrappedCmd = `${command}; printf '\\n__Q3_EXIT__:%d\\n' $?; exit 0`;
 				args = ['-c', wrappedCmd];
 			}
-			const res = await this._runProcessInTerminal('Q3 Agent', executable, args, 60000);
+			const res = await this._runProcessInTerminal('Q3 Agent', executable, args, 300000);
 			if (res.launchError) {
 				return `Error launching command: ${res.launchError}`;
 			}
@@ -1291,7 +1305,7 @@ export class Q3AgentService extends Disposable implements IQ3AgentService {
 				cleanedOutput = cleanedOutput.slice(0, markerMatch.index).trim();
 			}
 			const header = res.timedOut
-				? `Command timed out after 60s: ${command}`
+				? `Command timed out after 300s: ${command}`
 				: `Exit code: ${exitCode ?? 'unknown'}`;
 			return cleanedOutput ? `${header}\n${cleanedOutput}` : `${header}\n(no output)`;
 		} catch (err: any) {
