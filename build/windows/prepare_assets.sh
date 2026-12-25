@@ -30,14 +30,24 @@ fi
 
 cd ..
 
+APP_NAME_COMPACT="${APP_NAME// /}"
+
 if [[ "${SHOULD_BUILD_EXE_SYS}" != "no" ]]; then
   echo "Moving System EXE"
-  mv "vscode\\.build\\win32-${VSCODE_ARCH}\\system-setup\\VSCodeSetup.exe" "assets\\${APP_NAME}Setup-${VSCODE_ARCH}-${RELEASE_VERSION}.exe"
+  if [[ -f "vscode/.build/win32-${VSCODE_ARCH}/system-setup/${APP_NAME_COMPACT}Setup.exe" ]]; then
+    mv "vscode\\.build\\win32-${VSCODE_ARCH}\\system-setup\\${APP_NAME_COMPACT}Setup.exe" "assets\\${APP_NAME}Setup-${VSCODE_ARCH}-${RELEASE_VERSION}.exe"
+  else
+    mv "vscode\\.build\\win32-${VSCODE_ARCH}\\system-setup\\VSCodeSetup.exe" "assets\\${APP_NAME}Setup-${VSCODE_ARCH}-${RELEASE_VERSION}.exe"
+  fi
 fi
 
 if [[ "${SHOULD_BUILD_EXE_USR}" != "no" ]]; then
   echo "Moving User EXE"
-  mv "vscode\\.build\\win32-${VSCODE_ARCH}\\user-setup\\VSCodeSetup.exe" "assets\\${APP_NAME}UserSetup-${VSCODE_ARCH}-${RELEASE_VERSION}.exe"
+  if [[ -f "vscode/.build/win32-${VSCODE_ARCH}/user-setup/${APP_NAME_COMPACT}Setup.exe" ]]; then
+    mv "vscode\\.build\\win32-${VSCODE_ARCH}\\user-setup\\${APP_NAME_COMPACT}Setup.exe" "assets\\${APP_NAME}UserSetup-${VSCODE_ARCH}-${RELEASE_VERSION}.exe"
+  else
+    mv "vscode\\.build\\win32-${VSCODE_ARCH}\\user-setup\\VSCodeSetup.exe" "assets\\${APP_NAME}UserSetup-${VSCODE_ARCH}-${RELEASE_VERSION}.exe"
+  fi
 fi
 
 if [[ "${VSCODE_ARCH}" == "ia32" || "${VSCODE_ARCH}" == "x64" ]]; then

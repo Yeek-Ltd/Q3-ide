@@ -17,6 +17,7 @@ import { IEditorService } from '../../../services/editor/common/editorService.js
 import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
 import { IQ3AgentService, IQ3AgentRequest, IQ3AgentResponseChunk } from '../../../services/q3Agent/common/q3Agent.js';
 import { Q3InlineDiffController } from './q3InlineDiffController.js';
+import './media/q3Agent.css';
 
 const Q3_TOOL_DATA: Record<string, IToolData> = {
 	read_file: {

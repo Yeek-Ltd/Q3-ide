@@ -1082,3 +1082,94 @@
 .q3-inline-diff-deny-btn:hover {
 	background: var(--vscode-button-secondaryHoverBackground, #45494e);
 }
+
+/* ============================================================================
+ * Native Chat Panel — High-visibility Red Stop Button & Readable Prose Styling
+ * (Scoped strictly to prose; leaves .interactive-result-code-block & <pre> untouched)
+ * ============================================================================ */
+
+/* Red Stop / Cancel button on the bottom-right of the chat input toolbar */
+.interactive-session .chat-input-toolbars > .chat-execute-toolbar .monaco-action-bar .action-item:not(.disabled) > .action-label.codicon-stop-circle {
+	box-sizing: border-box;
+	width: 22px;
+	height: 22px;
+	border-radius: 5px;
+	background: #d93838 !important;
+	color: #ffffff !important;
+	transition: background-color 120ms ease, transform 120ms ease;
+}
+
+.interactive-session .chat-input-toolbars > .chat-execute-toolbar .monaco-action-bar .action-item:not(.disabled) > .action-label.codicon-stop-circle:hover,
+.interactive-session .chat-input-toolbars > .chat-execute-toolbar .monaco-action-bar .action-item:not(.disabled) > .action-label.codicon-stop-circle:focus-visible {
+	background: #ef4444 !important;
+	color: #ffffff !important;
+}
+
+/* Inline code / file names / symbols in chat prose (never touches fenced code/diff blocks) */
+.interactive-item-container .value .rendered-markdown :not(pre):not(.interactive-result-code-block) > code {
+	color: #5eead4;
+	background: rgba(45, 212, 191, 0.12);
+	border: 1px solid rgba(45, 212, 191, 0.22);
+	border-radius: 4px;
+	padding: 1px 5px;
+	font-size: 0.92em;
+	font-family: var(--vscode-editor-font-family);
+}
+
+.vs .interactive-item-container .value .rendered-markdown :not(pre):not(.interactive-result-code-block) > code {
+	color: #0f766e;
+	background: rgba(15, 118, 110, 0.09);
+	border-color: rgba(15, 118, 110, 0.2);
+}
+
+/* Headings — crisp Q3 accent hierarchy */
+.interactive-item-container .value .rendered-markdown h1,
+.interactive-item-container .value .rendered-markdown h2 {
+	color: #5eead4;
+	border-bottom: 1px solid rgba(94, 234, 212, 0.18);
+	padding-bottom: 4px;
+}
+
+.interactive-item-container .value .rendered-markdown h3,
+.interactive-item-container .value .rendered-markdown h4 {
+	color: #7dd3fc;
+}
+
+.vs .interactive-item-container .value .rendered-markdown h1,
+.vs .interactive-item-container .value .rendered-markdown h2 {
+	color: #0f766e;
+	border-bottom-color: rgba(15, 118, 110, 0.2);
+}
+
+.vs .interactive-item-container .value .rendered-markdown h3,
+.vs .interactive-item-container .value .rendered-markdown h4 {
+	color: #0369a1;
+}
+
+/* Bold emphasis — higher contrast than body text */
+.interactive-item-container .value .rendered-markdown strong {
+	color: var(--vscode-editor-foreground, #f1f5f9);
+	font-weight: 600;
+}
+
+/* Links — clear accent + hover underline */
+.interactive-item-container .value .rendered-markdown a {
+	color: var(--vscode-textLink-foreground, #38bdf8);
+}
+
+.interactive-item-container .value .rendered-markdown a:hover {
+	color: var(--vscode-textLink-activeForeground, #7dd3fc);
+	text-decoration: underline;
+}
+
+/* Blockquotes & list markers */
+.interactive-item-container .value .rendered-markdown blockquote {
+	border-left-color: #2bc4bd;
+	background: rgba(43, 196, 189, 0.06);
+	padding: 6px 12px;
+	border-radius: 0 4px 4px 0;
+}
+
+.interactive-item-container .value .rendered-markdown li::marker {
+	color: #2bc4bd;
+}

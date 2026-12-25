@@ -49,6 +49,12 @@ copy_dir "${SRC_DIR}/services/q3Agent/common" "${VSCODE_DIR}/src/vs/workbench/se
 # Copy contrib files directory (includes media/ subdirectory)
 copy_dir "${SRC_DIR}/contrib/q3Agent/browser" "${VSCODE_DIR}/src/vs/workbench/contrib/q3Agent/browser"
 
+# Copy Q3 titlebar icon so fresh builds keep Q3 branding next to the File menu
+if [[ -f "${SCRIPT_DIR}/../icons/stable/code-icon.svg" ]]; then
+  cp -f "${SCRIPT_DIR}/../icons/stable/code-icon.svg" "${VSCODE_DIR}/src/vs/workbench/browser/media/code-icon.svg"
+  echo "[q3agent] Copied Q3 titlebar icon (code-icon.svg)."
+fi
+
 fi # end PATCHES_ONLY guard
 
 # If q3agent.patch exists, use git apply (fast path)
