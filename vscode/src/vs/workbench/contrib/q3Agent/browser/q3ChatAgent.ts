@@ -10,9 +10,10 @@ import { autorun } from '../../../../base/common/observable.js';
 import { URI } from '../../../../base/common/uri.js';
 import { isCodeEditor } from '../../../../editor/browser/editorBrowser.js';
 import { IChatAgentImplementation, IChatAgentRequest, IChatAgentResult, IChatAgentHistoryEntry } from '../../chat/common/participants/chatAgents.js';
-import { IChatProgress, IChatMarkdownContent, IChatUsage, IChatProgressMessage, IChatToolInvocation } from '../../chat/common/chatService/chatService.js';
+import { IChatProgress, IChatMarkdownContent, IChatUsage, IChatProgressMessage, IChatToolInvocation, ToolConfirmKind } from '../../chat/common/chatService/chatService.js';
 import { ChatToolInvocation } from '../../chat/common/model/chatProgressTypes/chatToolInvocation.js';
 import { ToolDataSource, IToolData } from '../../chat/common/tools/languageModelToolsService.js';
+import { ILanguageModelToolsConfirmationService } from '../../chat/common/tools/languageModelToolsConfirmationService.js';
 import { IEditorService } from '../../../services/editor/common/editorService.js';
 import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
@@ -102,6 +103,7 @@ export class Q3ChatAgent extends Disposable implements IChatAgentImplementation 
 		@IEditorService private readonly _editorService: IEditorService,
 		@IWorkspaceContextService private readonly _workspaceService: IWorkspaceContextService,
 		@IConfigurationService private readonly _configService: IConfigurationService,
+		@ILanguageModelToolsConfirmationService private readonly _confirmationService: ILanguageModelToolsConfirmationService,
 	) {
 		super();
 		this._inlineDiffController = this._register(new Q3InlineDiffController());
@@ -405,9 +407,9 @@ export class Q3ChatAgent extends Disposable implements IChatAgentImplementation 
 			const label = withBackticks ? `\`${clean}\`` : `\`${clean}\``;
 			if (binaryExtRe.test(clean)) {
 				const args = encodeURIComponent(JSON.stringify(uri));
-				return `[${label}](command:revealFileInOS?${args} "Reveal in File Explorer")`;
+				return `[${label}](command:revealFileInOS?${args})`;
 			}
-			return `[${label}](${uri.toString()} "Open in editor")`;
+			return `[${label}](${uri.toString()})`;
 		};
 
 		// Leave fenced ``` code blocks 100% untouched
@@ -447,7 +449,6 @@ export class Q3ChatAgent extends Disposable implements IChatAgentImplementation 
 				return lastToolCallId;
 			}
 			case 'tool_approval': {
-				this._finishActivityInvocation(activityState);
 				const toolName = chunk.toolName || 'unknown';
 				const toolData = Q3_TOOL_DATA[toolName] ?? {
 					id: `q3_${toolName}`,
@@ -461,6 +462,19 @@ export class Q3ChatAgent extends Disposable implements IChatAgentImplementation 
 				try { parameters = JSON.parse(chunk.toolArgs || '{}'); } catch {}
 
 				const callId = chunk.toolCallId || `${toolName}-${Date.now()}`;
+
+				// Honor VS Code's persisted "Allow in this Session / Workspace / Always Allow" choices
+				const preConfirmed = this._confirmationService.getPreConfirmAction({
+					toolId: toolData.id,
+					source: toolData.source,
+					parameters,
+				});
+				if (preConfirmed && preConfirmed.type !== ToolConfirmKind.Denied && preConfirmed.type !== ToolConfirmKind.Skipped) {
+					this._agentService.resolveApproval(callId, true, true);
+					return callId;
+				}
+
+				this._finishActivityInvocation(activityState);
 				const detail = this._formatApprovalMessage(toolName, parameters);
 				const invocation = new ChatToolInvocation(
 					{
@@ -480,14 +494,24 @@ export class Q3ChatAgent extends Disposable implements IChatAgentImplementation 
 				activeToolInvocations.set(callId, invocation);
 				progress([invocation]);
 
-				// Watch for the user clicking Allow or Cancel in the native Chat confirmation UI
+				// Watch for the user clicking Allow, Always Allow, or Cancel in the native Chat confirmation UI
 				let resolved = false;
 				const watcher = autorun(reader => {
 					const state = invocation.state.read(reader);
 					if (!resolved && state.type !== IChatToolInvocation.StateKind.WaitingForConfirmation) {
 						resolved = true;
 						const approved = state.type === IChatToolInvocation.StateKind.Executing;
-						this._agentService.resolveApproval(callId, approved);
+						const nowPreConfirmed = approved ? this._confirmationService.getPreConfirmAction({
+							toolId: toolData.id,
+							source: toolData.source,
+							parameters,
+						}) : undefined;
+						const alwaysAllow = approved && (
+							Boolean(nowPreConfirmed && nowPreConfirmed.type !== ToolConfirmKind.Denied && nowPreConfirmed.type !== ToolConfirmKind.Skipped) ||
+							state.confirmed.type === ToolConfirmKind.LmServicePerTool ||
+							state.confirmed.type === ToolConfirmKind.Setting
+						);
+						this._agentService.resolveApproval(callId, approved, alwaysAllow);
 						watcher.dispose();
 					}
 				});

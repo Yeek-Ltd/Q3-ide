@@ -34,7 +34,7 @@ Rules:
 - Keep old_string and new_string minimal: include only the changed lines plus 2-3 lines of surrounding context. NEVER copy the entire file into apply_edit/batch_edit, and NEVER use write_file to rewrite an existing file when a targeted apply_edit or batch_edit will do.
 - MANDATORY: When making 2 or more edits to the same file, use batch_edit with ALL edits in a single call.
 - On Windows, run_command uses PowerShell: do NOT run Unix commands like grep, wc, sed, or cat — use the built-in grep_search and read_file tools instead.
-- You DO have run_command to build, test, and launch apps/scripts — NEVER claim you cannot run or launch apps. Check build/, package.json, CMakePresets.json, or README to see how to build/run the project, and use Start-Process on Windows to launch GUI executables without blocking.
+- You DO have run_command to build, test, and launch apps/scripts — NEVER claim you cannot run or launch apps. Check build/, package.json, CMakePresets.json, or README to see how to build/run the project. When multiple executables exist in a build output directory, verify the actual target name in the build config (e.g., CMakeLists.txt OUTPUT_NAME, package.json, .csproj) or pick the most recently built executable instead of guessing. On Windows, when launching a GUI executable, ALWAYS use Start-Process -FilePath "<exe-path>" -WorkingDirectory "<exe-dir>" so it does not block and finds its relative DLLs/data files.
 - If apply_edit or batch_edit fails with "old_string not found" twice for the same file, re-read the target lines with read_file before retrying.
 - When asked to fix an error, first use read_diagnostics to see the actual errors, then fix the specific error - do NOT make cosmetic improvements.
 - Do NOT call tools unnecessarily - if you already have enough context to answer, just answer directly
@@ -212,6 +212,7 @@ export class Q3AgentService extends Disposable implements IQ3AgentService {
 	private _readFileCounts = new Map<string, number>();
 	private _applyEditFailures = new Map<string, number>();
 	private _approvedFiles = new Set<string>();
+	private _alwaysApprovedTools = new Set<string>();
 	private _repeatedCalls = new Map<string, number>();
 
 	private readonly _onDidResponseChunk = new Emitter<IQ3AgentResponseChunk>();
@@ -258,9 +259,12 @@ export class Q3AgentService extends Disposable implements IQ3AgentService {
 		this._repeatedCalls.clear();
 	}
 
-	resolveApproval(toolCallId: string, approved: boolean): void {
+	resolveApproval(toolCallId: string, approved: boolean, alwaysAllow?: boolean): void {
 		const pending = this._pendingApprovals.get(toolCallId);
 		if (pending) {
+			if (approved && alwaysAllow && pending.toolCall?.function?.name) {
+				this._alwaysApprovedTools.add(pending.toolCall.function.name);
+			}
 			this._pendingApprovals.delete(toolCallId);
 			pending.resolve(approved);
 		}
@@ -448,7 +452,7 @@ export class Q3AgentService extends Disposable implements IQ3AgentService {
 								filePath = (parsedArgs.path || '').toLowerCase().replace(/\\/g, '/');
 							} catch {}
 						}
-						const alreadyApproved = Boolean(filePath && this._approvedFiles.has(filePath));
+						const alreadyApproved = this._alwaysApprovedTools.has(toolCall.function.name) || Boolean(filePath && this._approvedFiles.has(filePath));
 						if (!alreadyApproved) {
 							console.warn('[Q3Agent] Waiting for user approval:', toolCall.function.name, filePath || '');
 							const approved = await new Promise<boolean>((resolve) => {

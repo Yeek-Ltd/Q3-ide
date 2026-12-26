@@ -180,6 +180,6 @@ export interface IQ3AgentService {
 	cancel(): void;
 	clearHistory(): void;
 	send(request: IQ3AgentRequest): Promise<void>;
-	resolveApproval(toolCallId: string, approved: boolean): void;
+	resolveApproval(toolCallId: string, approved: boolean, alwaysAllow?: boolean): void;
 	modifyApprovalArgs(toolCallId: string, modifiedArgs: string): void;
 }
