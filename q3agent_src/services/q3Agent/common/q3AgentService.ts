@@ -400,17 +400,22 @@ export class Q3AgentService extends Disposable implements IQ3AgentService {
 						hasToolIntent = false;
 					}
 
-					const shouldNudge = (hasFalseClaim || hasToolIntent) && step < maxSteps - 1 && nudgeCount < maxNudges;
+					// Detect false refusal to run commands when run_command IS available in this turn
+					const hasFalseRefusal = !isReadOnlyRequest && /\b(can't|cannot|not able to|unable to)\s+(directly\s+)?(execute|run|launch|compile|build)\b/i.test(contentLower);
+
+					const shouldNudge = (hasFalseClaim || hasToolIntent || hasFalseRefusal) && step < maxSteps - 1 && nudgeCount < maxNudges;
 
 					if (shouldNudge) {
 						nudgeCount++;
-						console.warn('[Q3Agent] Model generated text without tool calls (hasFalseClaim:', hasFalseClaim, ', hasToolIntent:', hasToolIntent, '). Nudging. Step:', step, 'Nudge:', nudgeCount);
+						console.warn('[Q3Agent] Model generated text without tool calls (hasFalseClaim:', hasFalseClaim, ', hasToolIntent:', hasToolIntent, ', hasFalseRefusal:', hasFalseRefusal, '). Nudging. Step:', step, 'Nudge:', nudgeCount);
 						const nudgeMsg: IQ3ChatMessage = {
 							role: 'user',
 							isNudge: true,
-							content: hasFalseClaim
-								? 'WARNING: You claimed to have made changes but no edit tool call succeeded in this request. The file is UNCHANGED. You MUST call apply_edit, batch_edit, or write_file to modify files. Do not describe changes in text - call the tool NOW.'
-								: 'You described what you want to do but did not call any tool. Please use the tools to take action now. Do not describe what you will do - call the tool directly.',
+							content: hasFalseRefusal
+								? 'You DO have the run_command tool available in this turn. Do NOT say you cannot run commands or launch apps — call run_command NOW (use Start-Process on Windows for GUI executables).'
+								: hasFalseClaim
+									? 'WARNING: You claimed to have made changes but no edit tool call succeeded in this request. The file is UNCHANGED. You MUST call apply_edit, batch_edit, or write_file to modify files. Do not describe changes in text - call the tool NOW.'
+									: 'You described what you want to do but did not call any tool. Please use the tools to take action now. Do not describe what you will do - call the tool directly.',
 						};
 						this._conversationHistory.push(nudgeMsg);
 						this._onDidResponseChunk.fire({ type: 'token', content: '\n\n*Nudging model to use tools...*\n\n' });
@@ -854,6 +859,9 @@ export class Q3AgentService extends Disposable implements IQ3AgentService {
 	}
 
 	private async toolReadFile(path: string, startLine?: number, endLine?: number): Promise<string> {
+		if (/\.(exe|dll|pdb|obj|lib|so|dylib|node|zip|7z|tar|gz|png|jpg|jpeg|gif|ico|bmp|pdf|gguf|bin|wasm)$/i.test(path)) {
+			return `Binary file (cannot be read as text): ${path}. Use run_command (e.g. Start-Process on Windows) to execute binaries.`;
+		}
 		const hasRange = startLine !== undefined || endLine !== undefined;
 		const cacheKey = this._cacheKey(path, hasRange ? `#${startLine ?? 1}-${endLine ?? 'end'}` : '');
 		if (this._readFileCache.has(cacheKey)) {
@@ -867,7 +875,11 @@ export class Q3AgentService extends Disposable implements IQ3AgentService {
 		this._readFileCounts.set(cacheKey, 1);
 		try {
 			const uri = this.resolvePath(path);
-			const text = (await this._readFileText(uri)).replace(/\r\n/g, '\n');
+			const rawText = await this._readFileText(uri);
+			if (rawText.slice(0, 2048).includes('\0')) {
+				return `Binary file (contains NUL bytes, cannot be read as text): ${path}. Use run_command (e.g. Start-Process on Windows) to execute binaries.`;
+			}
+			const text = rawText.replace(/\r\n/g, '\n');
 			let out: string;
 			if (hasRange) {
 				const lines = text.split('\n');
