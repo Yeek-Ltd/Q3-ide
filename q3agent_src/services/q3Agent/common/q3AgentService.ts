@@ -204,6 +204,7 @@ export class Q3AgentService extends Disposable implements IQ3AgentService {
 	declare readonly _serviceBrand: undefined;
 
 	private _running = false;
+	private _activeSessionId: string | undefined;
 	private _conversationHistory: IQ3ChatMessage[] = [];
 	private _pendingApprovals = new Map<string, { resolve: (approved: boolean) => void; toolCall?: IQ3ToolCall }>();
 	private _totalUsage: IQ3TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
@@ -257,6 +258,26 @@ export class Q3AgentService extends Disposable implements IQ3AgentService {
 		this._readFileCounts.clear();
 		this._applyEditFailures.clear();
 		this._repeatedCalls.clear();
+	}
+
+	syncSessionHistory(sessionId: string, messages: IQ3ChatMessage[]): void {
+		// Same session with existing live in-memory history: keep full tool context & KV cache intact
+		if (sessionId === this._activeSessionId) {
+			if (messages.length === 0 && this._conversationHistory.length > 0) {
+				this.clearHistory();
+			} else if (this._conversationHistory.length === 0 && messages.length > 0) {
+				this._conversationHistory = messages.map(m => ({ ...m }));
+			}
+			return;
+		}
+
+		// Switched to a different chat session or resumed an old session after restart
+		this._activeSessionId = sessionId;
+		this.clearHistory();
+		if (messages.length > 0) {
+			this._conversationHistory = messages.map(m => ({ ...m }));
+			console.warn(`[Q3Agent] Restored ${messages.length} history messages for session ${sessionId}`);
+		}
 	}
 
 	resolveApproval(toolCallId: string, approved: boolean, alwaysAllow?: boolean): void {

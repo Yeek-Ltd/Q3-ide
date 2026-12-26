@@ -17,7 +17,7 @@ import { ILanguageModelToolsConfirmationService } from '../../chat/common/tools/
 import { IEditorService } from '../../../services/editor/common/editorService.js';
 import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
-import { IQ3AgentService, IQ3AgentRequest, IQ3AgentResponseChunk } from '../../../services/q3Agent/common/q3Agent.js';
+import { IQ3AgentService, IQ3AgentRequest, IQ3AgentResponseChunk, IQ3ChatMessage } from '../../../services/q3Agent/common/q3Agent.js';
 import { Q3InlineDiffController } from './q3InlineDiffController.js';
 import './media/q3Agent.css';
 
@@ -124,9 +124,9 @@ export class Q3ChatAgent extends Disposable implements IChatAgentImplementation 
 			return {};
 		}
 
-		if (history.length === 0) {
-			this._agentService.clearHistory();
-		}
+		const sessionId = request.sessionResource?.toString() || 'default';
+		const restoredMessages = this._extractHistoryMessages(history);
+		this._agentService.syncSessionHistory(sessionId, restoredMessages);
 
 		const q3Request = this._buildRequest(request);
 
@@ -283,6 +283,30 @@ export class Q3ChatAgent extends Disposable implements IChatAgentImplementation 
 		}
 
 		return {};
+	}
+
+	private _extractHistoryMessages(history: IChatAgentHistoryEntry[]): IQ3ChatMessage[] {
+		const messages: IQ3ChatMessage[] = [];
+		for (const entry of history) {
+			const userText = entry.request?.message?.trim();
+			if (userText) {
+				messages.push({ role: 'user', content: userText });
+			}
+			const replyParts: string[] = [];
+			for (const part of entry.response || []) {
+				if (part.kind === 'markdownContent' && part.content?.value) {
+					replyParts.push(part.content.value);
+				}
+			}
+			let assistantText = replyParts.join('').trim();
+			if (assistantText) {
+				if (assistantText.length > 4000) {
+					assistantText = assistantText.slice(0, 3900) + '\n... (truncated)';
+				}
+				messages.push({ role: 'assistant', content: assistantText });
+			}
+		}
+		return messages;
 	}
 
 	private _buildRequest(request: IChatAgentRequest): IQ3AgentRequest {

@@ -4,8 +4,12 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as nls from '../../../../nls.js';
+import { Codicon } from '../../../../base/common/codicons.js';
 import { Registry } from '../../../../platform/registry/common/platform.js';
-import { Action2, registerAction2 } from '../../../../platform/actions/common/actions.js';
+import { Action2, MenuId, MenuRegistry, registerAction2 } from '../../../../platform/actions/common/actions.js';
+import { ContextKeyExpr } from '../../../../platform/contextkey/common/contextkey.js';
+import { ChatViewId } from '../../chat/browser/chat.js';
+import { ChatConfiguration } from '../../chat/common/constants.js';
 import { IInstantiationService, ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
 import { IConfigurationRegistry, Extensions as ConfigurationExtensions, ConfigurationScope } from '../../../../platform/configuration/common/configurationRegistry.js';
 import { IWorkbenchContributionsRegistry, Extensions as WorkbenchExtensions, registerWorkbenchContribution2, WorkbenchPhase } from '../../../common/contributions.js';
@@ -17,6 +21,22 @@ import { Q3ChatContribution } from './q3Chat.contribution.js';
 import './q3AgentView.js';
 import '../../../services/q3Agent/common/q3LlamaCppService.js';
 import '../../../services/q3Agent/common/q3LanguageModelProvider.js';
+
+// Always surface the Chat History ("Open Agent Session...") button in the Chat panel header
+// even when chat.viewSessions.enabled is true, so users can easily find and resume past chats.
+MenuRegistry.appendMenuItem(MenuId.ViewTitle, {
+	command: {
+		id: 'workbench.action.chat.history',
+		title: nls.localize2('q3.chat.history', 'Chat History'),
+		icon: Codicon.history,
+	},
+	when: ContextKeyExpr.and(
+		ContextKeyExpr.equals('view', ChatViewId),
+		ContextKeyExpr.equals(`config.${ChatConfiguration.ChatViewSessionsEnabled}`, true),
+	),
+	group: 'navigation',
+	order: 2,
+});
 
 // Register Command Palette action to open the Model & Engine Setup Wizard anytime
 registerAction2(class Q3OpenSetupWizardAction extends Action2 {

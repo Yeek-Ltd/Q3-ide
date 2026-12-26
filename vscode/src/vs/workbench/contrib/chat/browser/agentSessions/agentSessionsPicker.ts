@@ -84,6 +84,7 @@ export class AgentSessionsPicker {
 	) { }
 
 	async pickAgentSession(): Promise<void> {
+		await this.agentSessionsService.model.resolve(undefined);
 		const disposables = new DisposableStore();
 		const picker = disposables.add(this.quickInputService.createQuickPick<ISessionPickItem>({ useSeparators: true }));
 		const filter = disposables.add(this.instantiationService.createInstance(AgentSessionsFilter, {}));

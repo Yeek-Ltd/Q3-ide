@@ -1654,3 +1654,41 @@
 	flex: 1;
 }
 
+/* Make the Chat History button in the Chat panel header unmistakably visible */
+.title-actions .action-label.codicon-history,
+.pane-header .actions .action-label.codicon-history,
+.monaco-action-bar .action-label.codicon-history[aria-label*="History"],
+.monaco-action-bar .action-label.codicon-history[aria-label*="Session"] {
+	width: auto !important;
+	padding: 2px 8px !important;
+	border-radius: 4px !important;
+	background: rgba(20, 184, 166, 0.16) !important;
+	border: 1px solid rgba(45, 212, 191, 0.45) !important;
+	color: #5eead4 !important;
+	display: inline-flex !important;
+	align-items: center !important;
+	gap: 4px !important;
+}
+
+.title-actions .action-label.codicon-history::after,
+.pane-header .actions .action-label.codicon-history::after,
+.monaco-action-bar .action-label.codicon-history[aria-label*="History"]::after,
+.monaco-action-bar .action-label.codicon-history[aria-label*="Session"]::after {
+	content: 'History';
+	font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 0.2px;
+	line-height: 1;
+}
+
+.title-actions .action-label.codicon-history:hover,
+.pane-header .actions .action-label.codicon-history:hover,
+.monaco-action-bar .action-label.codicon-history[aria-label*="History"]:hover,
+.monaco-action-bar .action-label.codicon-history[aria-label*="Session"]:hover {
+	background: rgba(20, 184, 166, 0.28) !important;
+	border-color: rgba(94, 234, 212, 0.75) !important;
+	color: #ccfbf1 !important;
+}
+
+

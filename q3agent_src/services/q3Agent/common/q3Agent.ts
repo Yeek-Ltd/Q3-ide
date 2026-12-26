@@ -179,6 +179,7 @@ export interface IQ3AgentService {
 	isRunning(): boolean;
 	cancel(): void;
 	clearHistory(): void;
+	syncSessionHistory(sessionId: string, messages: IQ3ChatMessage[]): void;
 	send(request: IQ3AgentRequest): Promise<void>;
 	resolveApproval(toolCallId: string, approved: boolean, alwaysAllow?: boolean): void;
 	modifyApprovalArgs(toolCallId: string, modifiedArgs: string): void;
