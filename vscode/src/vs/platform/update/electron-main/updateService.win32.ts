@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { ChildProcess, spawn } from 'child_process';
+import { ChildProcess, spawn, spawnSync } from 'child_process';
 import { app } from 'electron';
 import { existsSync, unlinkSync } from 'fs';
 import { mkdir, readFile, unlink } from 'fs/promises';
@@ -488,17 +488,16 @@ export class Win32UpdateService extends AbstractUpdateService implements IRelaun
 				// ignore
 			}
 		} else if (this.productService.target !== 'user') {
-			const escapedPath = this.availableUpdate.packagePath.replace(/'/g, "''");
 			this.logService.info('update#doQuitAndInstall(): launching elevated system installer', this.availableUpdate.packagePath);
-			spawn('powershell.exe', [
-				'-NoProfile',
-				'-WindowStyle', 'Hidden',
-				'-Command',
-				`Start-Process -FilePath '${escapedPath}' -ArgumentList '/silent','/log','/mergetasks=runcode,!desktopicon,!quicklaunchicon' -Verb RunAs`
-			], {
-				detached: true,
-				stdio: ['ignore', 'ignore', 'ignore']
+			const env = { ...process.env };
+			delete env.__COMPAT_LAYER;
+			const cmdLine = `/c start "" "${this.availableUpdate.packagePath}" /silent /log /mergetasks=runcode,!desktopicon,!quicklaunchicon`;
+			const res = spawnSync('cmd.exe', [cmdLine], {
+				windowsVerbatimArguments: true,
+				windowsHide: true,
+				env
 			});
+			this.logService.info('update#doQuitAndInstall(): elevated launch result', res.status, res.error?.message);
 		} else {
 			spawn(this.availableUpdate.packagePath, ['/silent', '/log', '/mergetasks=runcode,!desktopicon,!quicklaunchicon'], {
 				detached: true,
