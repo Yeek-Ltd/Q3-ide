@@ -1,9 +1,9 @@
 {
   "url": "https://github.com/Yeek-Ltd/Q3-ide/releases/latest/download/Q3IDESetup.exe",
-  "name": "1.121.7",
-  "version": "903c8cfc6ae2078895c14048b3b46ad1c49bc786",
-  "productVersion": "1.121.7",
+  "name": "1.121.8",
+  "version": "f71f9062192f5e1a0d0a5de453e052b245435d2a",
+  "productVersion": "1.121.8",
   "hash": "",
-  "sha256hash": "2efec287661e7b152cfb600a2cadca856d89c6d47c0c37d7a7b1694720ea1181",
-  "timestamp": 1798258865
+  "sha256hash": "8c08cbd888061e1425e48ebab44d57268afb9186c740b99d36516831bcb48467",
+  "timestamp": 1798428051
 }
