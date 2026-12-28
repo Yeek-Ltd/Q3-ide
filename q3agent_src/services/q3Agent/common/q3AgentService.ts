@@ -611,10 +611,46 @@ export class Q3AgentService extends Disposable implements IQ3AgentService {
 				}
 			}
 
-			if (stoppedByLimit) {
+			if (stoppedByLimit && this._running) {
+				// Run one quick text-only wrap-up call so the user gets a clean summary of completed work
+				try {
+					this._onDidStateChange.fire('thinking');
+					const wrapUpNudge: IQ3ChatMessage = {
+						role: 'user',
+						content: 'You reached the step limit for this turn. Briefly summarize what you completed so far and what remains to be done, and let the user know they can click Continue or reply "continue" to proceed. Do NOT call any tools.',
+						isNudge: true,
+					};
+					messages.push(wrapUpNudge);
+					const wrapUp = await this._llmBridge.chatStream(
+						this._modelService.getCurrentModel(),
+						messages,
+						[],
+						{
+							temperature: this._configService.getValue<number>('q3.agent.temperature') ?? 0.1,
+							maxTokens: 1024,
+						},
+						() => { },
+						(progressMsg: string) => {
+							if (this._running) {
+								this._onDidResponseChunk.fire({ type: 'status', content: progressMsg });
+							}
+						}
+					);
+					if (wrapUp.usage) {
+						this._totalUsage.promptTokens += wrapUp.usage.promptTokens;
+						this._totalUsage.completionTokens += wrapUp.usage.completionTokens;
+						this._totalUsage.totalTokens += wrapUp.usage.totalTokens;
+					}
+					if (wrapUp.content && this._running) {
+						this._onDidResponseChunk.fire({ type: 'token', content: wrapUp.content });
+						this._conversationHistory.push({ role: 'assistant', content: wrapUp.content });
+					}
+				} catch {
+					// Best-effort wrap-up; still emit the friendly pause note below
+				}
 				this._onDidResponseChunk.fire({
 					type: 'status',
-					content: `Stopped after ${maxSteps} steps or too many corrections without finishing. Try rephrasing the request or splitting it into smaller tasks.`,
+					content: `Paused after ${maxSteps} steps — click Continue or reply "continue" to keep going.`,
 				});
 			}
 			this._onDidResponseChunk.fire({ type: 'done', content: JSON.stringify(this._totalUsage) });

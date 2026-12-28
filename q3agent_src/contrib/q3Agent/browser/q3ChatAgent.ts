@@ -10,7 +10,7 @@ import { autorun } from '../../../../base/common/observable.js';
 import { URI } from '../../../../base/common/uri.js';
 import { isCodeEditor } from '../../../../editor/browser/editorBrowser.js';
 import { IChatAgentImplementation, IChatAgentRequest, IChatAgentResult, IChatAgentHistoryEntry } from '../../chat/common/participants/chatAgents.js';
-import { IChatProgress, IChatMarkdownContent, IChatUsage, IChatProgressMessage, IChatToolInvocation, ToolConfirmKind } from '../../chat/common/chatService/chatService.js';
+import { IChatProgress, IChatMarkdownContent, IChatUsage, IChatProgressMessage, IChatToolInvocation, IChatFollowup, ToolConfirmKind } from '../../chat/common/chatService/chatService.js';
 import { ChatToolInvocation } from '../../chat/common/model/chatProgressTypes/chatToolInvocation.js';
 import { ToolDataSource, IToolData } from '../../chat/common/tools/languageModelToolsService.js';
 import { ILanguageModelToolsConfirmationService } from '../../chat/common/tools/languageModelToolsConfirmationService.js';
@@ -138,6 +138,7 @@ export class Q3ChatAgent extends Disposable implements IChatAgentImplementation 
 		let wakeResolve: (() => void) | undefined;
 		let done = false;
 		let error: string | undefined;
+		let pausedAtStepLimit = false;
 		let usage: { promptTokens: number; completionTokens: number; totalTokens: number } | undefined;
 
 		const wake = () => {
@@ -237,6 +238,9 @@ export class Q3ChatAgent extends Disposable implements IChatAgentImplementation 
 						lastToolCallId = this._processChunk(chunk, progress, activeToolInvocations, approvalWatchers, activityState, lastToolCallId);
 					}
 
+					if (chunk.type === 'status' && chunk.content?.startsWith('Paused after ')) {
+						pausedAtStepLimit = true;
+					}
 					if (chunk.type === 'done') {
 						done = true;
 						if (chunk.content) {
@@ -282,7 +286,19 @@ export class Q3ChatAgent extends Disposable implements IChatAgentImplementation 
 			};
 		}
 
-		return {};
+		return pausedAtStepLimit ? { metadata: { pausedAtStepLimit: true } } : {};
+	}
+
+	async provideFollowups(_request: IChatAgentRequest, result: IChatAgentResult): Promise<IChatFollowup[]> {
+		if ((result.metadata as { pausedAtStepLimit?: boolean } | undefined)?.pausedAtStepLimit) {
+			return [{
+				kind: 'reply',
+				agentId: 'q3.agent',
+				message: 'Continue where you left off',
+				title: 'Continue',
+			}];
+		}
+		return [];
 	}
 
 	private _extractHistoryMessages(history: IChatAgentHistoryEntry[]): IQ3ChatMessage[] {
