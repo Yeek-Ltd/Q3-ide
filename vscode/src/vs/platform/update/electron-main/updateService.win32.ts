@@ -487,6 +487,17 @@ export class Win32UpdateService extends AbstractUpdateService implements IRelaun
 			} catch {
 				// ignore
 			}
+		} else if (this.productService.target !== 'user') {
+			const escapedPath = this.availableUpdate.packagePath.replace(/'/g, "''");
+			spawn('powershell.exe', [
+				'-NoProfile',
+				'-WindowStyle', 'Hidden',
+				'-Command',
+				`Start-Process -FilePath '${escapedPath}' -ArgumentList '/silent','/log','/mergetasks=runcode,!desktopicon,!quicklaunchicon' -Verb RunAs`
+			], {
+				detached: true,
+				stdio: ['ignore', 'ignore', 'ignore']
+			});
 		} else {
 			spawn(this.availableUpdate.packagePath, ['/silent', '/log', '/mergetasks=runcode,!desktopicon,!quicklaunchicon'], {
 				detached: true,

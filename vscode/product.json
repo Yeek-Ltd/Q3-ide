@@ -244,5 +244,28 @@
 		}
 	],
 	"builtInExtensionsEnabledWithAutoUpdates": [],
-	"sessionsWindowAllowedExtensions": []
+	"sessionsWindowAllowedExtensions": [],
+	"extensionEnabledApiProposals": {
+		"ms-python.python": [
+			"contribEditorContentMenu",
+			"quickPickSortByLabel",
+			"testObserver",
+			"quickPickItemTooltip",
+			"terminalDataWriteEvent",
+			"terminalExecuteCommandEvent",
+			"codeActionAI",
+			"notebookReplDocument",
+			"notebookVariableProvider"
+		],
+		"ms-python.debugpy": [
+			"portsAttributes",
+			"debugVisualization",
+			"contribViewsWelcome"
+		],
+		"ms-python.vscode-python-envs": [
+			"terminalShellEnv",
+			"terminalDataWriteEvent",
+			"taskExecutionTerminal"
+		]
+	}
 }
