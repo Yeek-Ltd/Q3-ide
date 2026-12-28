@@ -196,6 +196,15 @@ export class Q3LLMBridgeService extends Disposable implements IQ3LLMBridgeServic
 					const delta = data.choices?.[0]?.delta;
 					if (delta?.content) {
 						fullContent += delta.content;
+						if (onProgress) {
+							const now = Date.now();
+							if (now - lastProgressTime >= 1000) {
+								lastProgressTime = now;
+								const kb = (fullContent.length / 1024).toFixed(1);
+								const label = fullContent.includes('<function=') ? 'edits' : 'response';
+								onProgress(`Generating ${label} (${kb} KB)...`);
+							}
+						}
 					}
 					if (delta?.tool_calls) {
 						for (const tc of delta.tool_calls) {

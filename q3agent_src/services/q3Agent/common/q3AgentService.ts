@@ -32,6 +32,7 @@ Tools: read_file (read a file, optionally start_line/end_line), list_dir (list d
 Rules:
 - Always read a file before editing it, then use the exact text you read as old_string
 - Keep old_string and new_string minimal: include only the changed lines plus 2-3 lines of surrounding context. NEVER copy the entire file into apply_edit/batch_edit, and NEVER use write_file to rewrite an existing file when a targeted apply_edit or batch_edit will do.
+- Keep edits surgical and concise (1-4 small, high-impact hunks per batch_edit). Do NOT mass-add docstrings or comments to untouched functions across a large file unless the user explicitly asks to document the entire file.
 - MANDATORY: When making 2 or more edits to the same file, use batch_edit with ALL edits in a single call.
 - On Windows, run_command uses PowerShell: do NOT run Unix commands like grep, wc, sed, or cat — use the built-in grep_search and read_file tools instead.
 - You DO have run_command to build, test, and launch apps/scripts — NEVER claim you cannot run or launch apps. Check build/, package.json, CMakePresets.json, or README to see how to build/run the project. When multiple executables exist in a build output directory, verify the actual target name in the build config (e.g., CMakeLists.txt OUTPUT_NAME, package.json, .csproj) or pick the most recently built executable instead of guessing. On Windows, when launching a GUI executable, ALWAYS use Start-Process -FilePath "<exe-path>" -WorkingDirectory "<exe-dir>" so it does not block and finds its relative DLLs/data files.
