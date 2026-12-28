@@ -634,8 +634,13 @@ export class Q3ChatAgent extends Disposable implements IChatAgentImplementation 
 			}
 			case 'status': {
 				if (chunk.content) {
-					if (chunk.content.startsWith('Generating ')) {
-						this._updateActivityLine(activityState, progress, chunk.content);
+					if (chunk.content.startsWith('Generating ') || chunk.content.startsWith('Running ')) {
+						const activeInv = lastToolCallId ? activeToolInvocations.get(lastToolCallId) : undefined;
+						if (activeInv && chunk.content.startsWith('Running ')) {
+							activeInv.acceptProgress({ message: chunk.content });
+						} else {
+							this._updateActivityLine(activityState, progress, chunk.content);
+						}
 					} else {
 						progress([{
 							kind: 'progressMessage',

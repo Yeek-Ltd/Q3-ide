@@ -1240,6 +1240,7 @@ export class Q3AgentService extends Disposable implements IQ3AgentService {
 		executable: string,
 		args: string[],
 		timeoutMs: number,
+		onProgress?: (lastLine: string, elapsedSec: number) => void,
 	): Promise<{ output: string; exitCode: number | undefined; timedOut: boolean; launchError?: string }> {
 		const workspace = this._workspaceService.getWorkspace();
 		const cwd = workspace.folders.length > 0 ? workspace.folders[0].uri.fsPath : undefined;
@@ -1258,15 +1259,19 @@ export class Q3AgentService extends Disposable implements IQ3AgentService {
 		const MAX_OUTPUT_CHARS = 20000;
 		let output = '';
 		let truncated = false;
+		let lastLine = '';
+		const startTime = Date.now();
 
 		return new Promise((resolve) => {
 			let settled = false;
 			let timer: ReturnType<typeof setTimeout> | undefined;
+			let progressTimer: ReturnType<typeof setInterval> | undefined;
 
 			const finish = (exitCode: number | undefined, timedOut: boolean, launchError?: string) => {
 				if (settled) { return; }
 				settled = true;
 				if (timer) { clearTimeout(timer); }
+				if (progressTimer) { clearInterval(progressTimer); }
 				dataListener.dispose();
 				exitListener.dispose();
 				// Defer dispose so TerminalInstance._onProcessExit finishes before disposal
@@ -1290,7 +1295,25 @@ export class Q3AgentService extends Disposable implements IQ3AgentService {
 						truncated = true;
 					}
 				}
+				if (onProgress) {
+					const cleanChunk = this._stripAnsi(data);
+					const lines = cleanChunk.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 0 && !l.startsWith('__Q3_EXIT__:'));
+					if (lines.length > 0) {
+						lastLine = lines[lines.length - 1];
+					}
+				}
 			});
+
+			if (onProgress) {
+				progressTimer = setInterval(() => {
+					if (!settled && this._running) {
+						const elapsedSec = Math.floor((Date.now() - startTime) / 1000);
+						if (elapsedSec >= 2) {
+							onProgress(lastLine, elapsedSec);
+						}
+					}
+				}, 1000);
+			}
 
 			const exitListener = terminal.onExit((exit) => {
 				if (typeof exit === 'object' && exit !== null) {
@@ -1367,7 +1390,14 @@ export class Q3AgentService extends Disposable implements IQ3AgentService {
 				const wrappedCmd = `${command}; printf '\\n__Q3_EXIT__:%d\\n' $?; exit 0`;
 				args = ['-c', wrappedCmd];
 			}
-			const res = await this._runProcessInTerminal('Q3 Agent', executable, args, 300000);
+			const shortCmd = command.length > 42 ? command.slice(0, 42) + '…' : command;
+			const res = await this._runProcessInTerminal('Q3 Agent', executable, args, 300000, (lastLine, elapsedSec) => {
+				const tail = lastLine ? ` — ${lastLine.slice(0, 65)}` : '';
+				this._onDidResponseChunk.fire({
+					type: 'status',
+					content: `Running \`${shortCmd}\` (${elapsedSec}s)${tail}`,
+				});
+			});
 			if (res.launchError) {
 				return `Error launching command: ${res.launchError}`;
 			}
