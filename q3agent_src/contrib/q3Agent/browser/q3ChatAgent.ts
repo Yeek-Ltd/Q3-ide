@@ -398,8 +398,11 @@ export class Q3ChatAgent extends Disposable implements IChatAgentImplementation 
 		activityState: { invocation?: ChatToolInvocation; steps: number; lastLabel: string },
 		progress: (parts: IChatProgress[]) => void,
 		label: string,
+		countStep: boolean = true,
 	): void {
-		activityState.steps++;
+		if (countStep) {
+			activityState.steps++;
+		}
 		activityState.lastLabel = label;
 		if (!activityState.invocation) {
 			const activityData: IToolData = {
@@ -639,7 +642,7 @@ export class Q3ChatAgent extends Disposable implements IChatAgentImplementation 
 						if (activeInv && chunk.content.startsWith('Running ')) {
 							activeInv.acceptProgress({ message: chunk.content });
 						} else {
-							this._updateActivityLine(activityState, progress, chunk.content);
+							this._updateActivityLine(activityState, progress, chunk.content, false);
 						}
 					} else {
 						progress([{
