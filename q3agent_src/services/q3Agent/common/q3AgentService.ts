@@ -427,7 +427,7 @@ export class Q3AgentService extends Disposable implements IQ3AgentService {
 					}
 
 					// Detect false refusal to run commands when run_command IS available in this turn
-					const hasFalseRefusal = !isReadOnlyRequest && /\b(can't|cannot|not able to|unable to)\s+(directly\s+)?(execute|run|launch|compile|build)\b/i.test(contentLower);
+					const hasFalseRefusal = !isReadOnlyRequest && /\b(can't|cannot|not able to|unable to|do not have the ability to|don't have the ability to|no ability to)\b[\s:•\-*]{1,40}(directly\s+)?(execute|run|launch|compile|build|access)/i.test(contentLower);
 
 					const shouldNudge = (hasFalseClaim || hasToolIntent || hasFalseRefusal) && step < maxSteps - 1 && nudgeCount < maxNudges;
 
