@@ -202,7 +202,7 @@ export class Win32UpdateService extends AbstractUpdateService implements IRelaun
 
 		const headers = getUpdateRequestHeaders(this.productService.version);
 		this.requestService.request({ url, headers, callSite: 'updateService.win32.checkForUpdates' }, CancellationToken.None)
-			.then<IUpdate | null>(asJson)
+			.then<IUpdate | null>(context => context.res.statusCode === 404 ? null : asJson(context))
 			.then(update => {
 				const updateType = getUpdateType();
 
@@ -489,6 +489,7 @@ export class Win32UpdateService extends AbstractUpdateService implements IRelaun
 			}
 		} else if (this.productService.target !== 'user') {
 			const escapedPath = this.availableUpdate.packagePath.replace(/'/g, "''");
+			this.logService.info('update#doQuitAndInstall(): launching elevated system installer', this.availableUpdate.packagePath);
 			spawn('powershell.exe', [
 				'-NoProfile',
 				'-WindowStyle', 'Hidden',

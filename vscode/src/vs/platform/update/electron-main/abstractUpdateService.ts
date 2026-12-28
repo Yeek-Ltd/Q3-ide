@@ -434,9 +434,9 @@ export abstract class AbstractUpdateService implements IUpdateService {
 			const context = await this.requestService.request({ url, headers, callSite: 'updateService.isLatestVersion' }, token);
 			const statusCode = context.res.statusCode;
 			this.logService.trace('update#isLatestVersion() - response', { statusCode });
-			// The update server replies with 204 (No Content) when no
-			// update is available - that's all we want to know.
-			return statusCode === 204;
+			// The update server replies with 204 (No Content) — or 404 on static
+			// update feeds like GitHub Pages — when no newer update is available.
+			return statusCode === 204 || statusCode === 404;
 
 		} catch (error) {
 			this.logService.error('update#isLatestVersion(): failed to check for updates');
